@@ -1,7 +1,7 @@
 name: bus-blockers-weekly
 
 # Weekly scan (pipeline/osrm/scan_blockers.py): every way / node the bus profile blocks in the service area, checked against
-# GPS of buses in service on the last 3 weekdays. Reports new blockers that service already passes ("auto" = clear by
+# GPS of buses in service on the last 3 weekdays (raw SIRI archive of Open Bus). A partial result is kept and the run is red. Reports new blockers that service already passes ("auto" = clear by
 # David's rule, "border" = for David). Public data only (OSM + Open Bus); it changes nothing: approving is a row in
 # pipeline/osrm/local/bus_exceptions.csv, committed by a person.
 # Monthly (1st of the month): the same scan, and the summary also lists EVERY blocker David decided to keep blocked
@@ -12,6 +12,10 @@ on:
     - cron: "0 1 * * 1"   # Monday 03:00 Israel (winter)
     - cron: "0 3 1 * *"   # monthly full re-check of the decided ("stays blocked") segments
   workflow_dispatch:
+    inputs:
+      days:
+        description: "Dates to scan, YYYY-MM-DD,YYYY-MM-DD,... (empty = the last 3 weekdays)"
+        default: ""
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ permissions:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 150   # the script stops reading after 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -29,14 +33,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install osmium==4.3.2
+      - run: pip install osmium==4.3.2 brotli==1.1.0
 
       - name: Israel extract (Geofabrik)
         run: curl -fsSL --retry 6 --retry-all-errors --retry-delay 30 -o "$RUNNER_TEMP/israel.osm.pbf" https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf
 
       - name: Last 3 weekdays (Sun-Thu)
         id: days
+        env:
+          WANTED: ${{ inputs.days }}
         run: |
+          if [ -n "$WANTED" ]; then
+            [[ "$WANTED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(,[0-9]{4}-[0-9]{2}-[0-9]{2})*$ ]] || { echo "bad days"; exit 1; }
+            echo "days=$WANTED" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           days=$(python3 -c 'import datetime as d
           t=d.date.today(); out=[]
           while len(out)<3:
@@ -52,10 +62,12 @@ jobs:
           MONTHLY: ${{ github.event.schedule == '0 3 1 * *' && '1' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/scan"
-          python pipeline/osrm/scan_blockers.py "$RUNNER_TEMP/israel.osm.pbf" "$RUNNER_TEMP/scan" --days "$DAYS"
+          python pipeline/osrm/scan_blockers.py "$RUNNER_TEMP/israel.osm.pbf" "$RUNNER_TEMP/scan" --days "$DAYS" && rc=0 || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || exit "$rc"
           python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
           import json, os
           d = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "scan", "blockers_scan.json"), encoding="utf-8"))
+          if d["partial"]: print(f"## PARTIAL: minutes not read {d['partial']}. 'none' is not certain.\n")
           row = lambda b: (f"| {b['verdict']} | [{b['kind']} {b['id']}](https://www.openstreetmap.org/{b['kind']}/{b['id']}) | {b.get('name','')} | {b['tag']} | "
                            f"{b['rides']} | {' / '.join(str(v) for v in b['per_day'].values())} | {b.get('caution') or (b.get('decision') or {}).get('note', '')} |")
           head = "| verdict | OSM | name | tag | rides | per day | note |\n|---|---|---|---|---|---|---|"
@@ -70,6 +82,7 @@ jobs:
               print(f"\n## Monthly: every decided 'stays blocked' segment, current evidence: {len(dd)}\n"); print(head)
               for b in sorted(dd, key=lambda b: -b["rides"]): print(row(b))
           EOF
+          exit "$rc"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
