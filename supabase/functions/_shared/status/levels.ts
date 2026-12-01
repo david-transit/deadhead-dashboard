@@ -76,10 +76,12 @@ export function domainLevel(expiry: string | null, now: Date): Level {
   return d <= 7 ? "bad" : d <= 30 ? "warn" : "ok";
 }
 
-// manual rows: grey, yellow when not checked for more than 30 days (or never)
+// manual rows (David 1.12): green when a person opened the page in the last 30 days (that says "opened", not "fine"),
+// yellow up to 60 days (or never opened), red after that
 export function manualLevel(checkedOn: string | null, today: string): Level {
   if (!checkedOn) return "warn";
-  return daysBetween(checkedOn, today) > 30 ? "warn" : "manual";
+  const d = daysBetween(checkedOn, today);
+  return d <= 30 ? "ok" : d <= 60 ? "warn" : "bad";
 }
 
 // Meta Graph, phone number node: health_status{can_send_message, entities[]} and quality_rating. Anything we do not

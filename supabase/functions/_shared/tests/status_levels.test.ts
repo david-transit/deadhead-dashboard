@@ -51,8 +51,11 @@ test("RDAP expiry and domain level", () => {
   assert.equal(domainLevel("2027-11-15", NOW), "ok");
   assert.equal(domainLevel(null, NOW), "unknown");
 });
-test("manualLevel: warn after 30 days", () => {
-  assert.equal(manualLevel("2026-11-19", "2026-12-18"), "manual");
+test("manualLevel: green up to 30 days, yellow up to 60, red after; never opened is yellow", () => {
+  assert.equal(manualLevel("2026-11-19", "2026-11-19"), "ok");
+  assert.equal(manualLevel("2026-11-19", "2026-12-19"), "ok");
   assert.equal(manualLevel("2026-11-19", "2026-12-20"), "warn");
+  assert.equal(manualLevel("2026-11-19", "2027-01-18"), "warn");
+  assert.equal(manualLevel("2026-11-19", "2027-01-19"), "bad");
   assert.equal(manualLevel(null, "2026-12-20"), "warn");
 });
