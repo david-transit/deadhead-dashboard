@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
       json: async (u) => (await get(u, u.startsWith("https://api.github.com/"))).json(),
       meta: async () => {
         const token = Deno.env.get("WA_TOKEN"), phoneId = Deno.env.get("WA_PHONE_ID");
-        if (!token || !phoneId) throw new Error("wa_not_configured");
+        if (!token || !phoneId) return null; // not set up yet
         // the error text never includes the address or the token
         const r = await fetch(`${GRAPH}/${phoneId}?fields=health_status,quality_rating`,
           { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
       },
       probe: async (u) => {
         const r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(10000), headers: { "User-Agent": "yalla-sa-status" } });
-        return { status: r.status, body: (await r.text()).slice(0, 500) };
+        return { status: r.status, body: (await r.text()).slice(0, 500), location: r.headers.get("location") };
       },
     }, snap.items, now);
     const d = decide(snap.items, items, now, snap.last_digest_on);

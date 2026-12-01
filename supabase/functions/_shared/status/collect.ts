@@ -2,13 +2,13 @@
 // Every source is tried on its own; a source that fails turns only its rows grey ("unknown"), keeps their last
 // value, and after 24 hours grey the row turns yellow (§2.5).
 import { type Grp, type Item, type Level, pctLevel, worst, ilDate, dm, lastDay, nightlyLevel, runSummary,
-  rdapExpiry, domainLevel, manualLevel, metaHealth, plannerHealth } from "./levels.ts";
+  rdapExpiry, domainLevel, manualLevel, metaHealth, plannerHealth, mxOk, gateOk, type Probe } from "./levels.ts";
 
 export interface Figures { wa_spend: number; wa_cap: number; g_day: number; g_month: number;
   mail_day: number; mail_month: number; mail_cap: number; db_bytes: number;
   alert_channel: string; manual: { key: string; checked_on: string | null }[] }
 export interface Deps { figures(): Promise<Figures>; text(url: string): Promise<string>; json(url: string): Promise<unknown>;
-  meta(): Promise<unknown>; probe(url: string): Promise<{ status: number; body: string }> }
+  meta(): Promise<unknown>; probe(url: string): Promise<Probe> }
 
 export const GH_REPO = "david-transit/deadhead-dashboard";
 export const NIGHTLY_SLUGS = ["derech-egged"];
@@ -17,6 +17,8 @@ export const NIGHTLY_SLUGS = ["derech-egged"];
 export const DAYS_URL = (s: string) => "https://yalla-sa.app/deadhead-dashboard/data/" + s + "/hashes.json";
 // the planner's own health address: it answers before the sign-in page, from the planner process itself
 export const PLANNER_URL = "https://app.yalla-sa.app/api/health";
+export const GATE_URL = "https://app.yalla-sa.app/";
+export const MX_URL = "https://dns.google/resolve?name=yalla-sa.app&type=MX";
 export const RDAP_URL = "https://rdap.org/domain/yalla-sa.app";
 export const WA_NOTE = "ממתין לאימות העסק";
 const GH = "https://api.github.com/repos/" + GH_REPO;
@@ -34,7 +36,7 @@ export const CATALOG: { key: string; grp: Grp; title: string; explain: string; l
   { key: "backup", grp: "runs", title: "גיבוי שבועי", explain: "גיבוי המסד, כל יום ראשון" },
   { key: "blockers", grp: "runs", title: "בדיקת חוסמים שבועית", explain: "בדיקת דרכים חסומות לאוטובוסים" },
   { key: "domain", grp: "runs", title: "דומיין yalla-sa.app", explain: "תאריך חידוש" },
-  { key: "m_cloudflare", grp: "manual", title: "Cloudflare", explain: "מייל נכנס וכניסה לכלי התכנון", link: "https://dash.cloudflare.com" },
+  { key: "m_cloudflare", grp: "runs", title: "Cloudflare", explain: "רשומות המייל הנכנס ודף הכניסה לכלי התכנון", link: "https://dash.cloudflare.com" },
   { key: "m_supabase", grp: "manual", title: "תעבורת Supabase", explain: "תעבורה והפעלות של פונקציות", link: "https://supabase.com/dashboard/project/xghfcdgettrcdciwwzbl/usage" },
   { key: "m_meta", grp: "runs", title: "חשבון Meta", explain: "מצב חשבון הוואטסאפ", link: "https://business.facebook.com/wa/manage/" },
   { key: "m_google_billing", grp: "manual", title: "חיוב Google Cloud", explain: "חיוב בפועל ותקציב", link: "https://console.cloud.google.com/billing" },
@@ -97,9 +99,18 @@ export async function collect(d: Deps, prev: Item[], now: Date): Promise<Item[]>
       return { domain: { level: domainLevel(exp, now), reading: `בתוקף עד ${dmy(exp)}` } };
     }),
     attempt(["m_meta"], async () => {
-      const r = metaHealth(await d.meta());
+      const j = await d.meta();
+      if (j === null) return { m_meta: { level: "unknown", reading: "עוד לא הוגדר" } }; // no key yet: grey, not a failure
+      const r = metaHealth(j);
       if (!r) throw new Error("meta");
       return { m_meta: { level: r.level, reading: `${r.word} · ${dm(today)} ${ilTime(now)}`, note: r.note } };
+    }),
+    // Cloudflare without a key: the mail records in public DNS, and the planner still sends visitors to the sign-in page
+    attempt(["m_cloudflare"], async () => {
+      const [mx, gate] = [mxOk(await d.json(MX_URL)), gateOk(await d.probe(GATE_URL))];
+      if (mx === null || gate === null) throw new Error("cloudflare");
+      const bad = [!mx && "מייל נכנס", !gate && "כניסה לכלי התכנון"].filter(Boolean).join(" · ");
+      return { m_cloudflare: { level: bad ? "bad" : "ok", reading: `${bad ? "לא תקין" : "תקין"} · ${dm(today)} ${ilTime(now)}`, note: bad || null } };
     }),
     attempt(["m_planner"], async () => {
       const l = plannerHealth(await d.probe(PLANNER_URL));

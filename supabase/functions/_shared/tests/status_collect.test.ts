@@ -16,11 +16,13 @@ function deps(over: Partial<Deps> = {}): Deps {
       if (u === "https://api.github.com/repos/david-transit/deadhead-dashboard/actions/cache/usage") return { active_caches_size_in_bytes: 1.44 * 1073741824 };
       if (u.includes("backup-weekly")) return { workflow_runs: [run("success", "2026-11-17T08:00:00Z")] };
       if (u.includes("bus-blockers-weekly")) return { workflow_runs: [run("failure", "2026-11-17T08:00:00Z")] };
+      if (u.includes("dns.google")) return { Status: 0, Answer: [{ type: 15, data: "41 route1.mx.cloudflare.net." }, { type: 15, data: "84 route2.mx.cloudflare.net." }] };
       if (u.includes("rdap")) return { events: [{ eventAction: "expiration", eventDate: "2027-11-15T00:00:00Z" }] };
       throw new Error("unexpected " + u);
     },
     meta: async () => ({ health_status: { can_send_message: "AVAILABLE" }, quality_rating: "GREEN" }),
-    probe: async () => ({ status: 200, body: '{"status":"ok"}' }),
+    probe: async (u: string) => u.endsWith("/api/health") ? { status: 200, body: '{"status":"ok"}' }
+      : { status: 302, body: "", location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/app" },
     ...over,
   };
 }
@@ -40,7 +42,7 @@ test("all fine: 15 items in catalog order, readings", async () => {
   assert.equal(b.nightly.level, "ok"); assert.equal(b.nightly.reading, "היום האחרון: 17.11");
   assert.equal(b.blockers.level, "bad"); assert.equal(b.blockers.red_since, NOW.toISOString());
   assert.equal(b.domain.reading, "בתוקף עד 15.11.2027");
-  assert.equal(b.m_cloudflare.level, "manual"); assert.equal(b.m_cloudflare.reading, "נבדק ידנית: 19.11");
+  assert.equal(b.m_supabase.level, "manual"); assert.equal(b.m_supabase.reading, "נבדק ידנית: 19.11");
 });
 test("GitHub 403: its three rows grey with the previous value; others fine", async () => {
   const prev = await collect(deps(), [], NOW);
@@ -64,8 +66,8 @@ test("figures() fails: database rows grey, days.js and RDAP still computed", asy
   assert.equal(b.nightly.level, "ok"); assert.equal(b.domain.level, "ok");
 });
 test("manual row not checked for 31 days is yellow", async () => {
-  const f = { ...FIG, manual: FIG.manual.map(m => m.key === "m_cloudflare" ? { ...m, checked_on: "2026-10-19" } : m) };
-  assert.equal(by(await collect(deps({ figures: async () => f }), [], NOW)).m_cloudflare.level, "warn");
+  const f = { ...FIG, manual: FIG.manual.map(m => m.key === "m_supabase" ? { ...m, checked_on: "2026-10-19" } : m) };
+  assert.equal(by(await collect(deps({ figures: async () => f }), [], NOW)).m_supabase.level, "warn");
 });
 test("red keeps its red_since", async () => {
   const prev = (await collect(deps(), [], NOW)).map(i => i.key === "blockers" ? { ...i, red_since: "2026-11-18T00:00:00Z" } : i);
@@ -103,7 +105,7 @@ test("an old manual reading is not shown once the automatic check fails", async 
   const i = await metaOf(async () => { throw new Error("401") }, prev);
   assert.equal(i.reading, "—"); assert.equal(i.level, "unknown");
 });
-const planner = async (status: number, body = "") => by(await collect(deps({ probe: async () => ({ status, body }) }), [], NOW)).m_planner;
+const planner = async (status: number, body = "") => by(await collect(deps({ probe: async (u: string) => u.endsWith("/api/health") ? { status, body } : deps().probe(u) }), [], NOW)).m_planner;
 test("planner server: its own health answer is green; no connection is yellow, not red (a personal computer)", async () => {
   assert.equal((await planner(200, '{"status":"ok"}')).level, "ok");
   const off = await planner(530, "error code: 1033");
@@ -117,5 +119,30 @@ test("planner server: a login page or any other answer is grey, it does not prov
 });
 test("the automatic rows survive a database failure", async () => {
   const b = by(await collect(deps({ figures: async () => { throw new Error("db") } }), [], NOW));
-  assert.equal(b.m_meta.level, "ok"); assert.equal(b.m_planner.level, "ok"); assert.equal(b.m_cloudflare.level, "unknown");
+  assert.equal(b.m_meta.level, "ok"); assert.equal(b.m_planner.level, "ok"); assert.equal(b.m_cloudflare.level, "ok"); assert.equal(b.m_supabase.level, "unknown");
+});
+
+test("WhatsApp not set up yet: grey for good, never yellow, no failure note", async () => {
+  const i = await metaOf(async () => null, [{ ...(await collect(deps(), [], NOW)).find(x => x.key === "m_meta")!, level: "unknown" as const, unknown_since: "2026-11-10T00:00:00Z" }]);
+  assert.equal(i.level, "unknown"); assert.equal(i.reading, "עוד לא הוגדר"); assert.equal(i.note, null); assert.equal(i.unknown_since, null);
+});
+const cf = async (over: Partial<Deps>) => by(await collect(deps(over), [], NOW)).m_cloudflare;
+test("Cloudflare: mail records and the sign-in page, no key and no manual row", async () => {
+  const i = await cf({});
+  assert.equal(i.grp, "runs"); assert.equal(i.level, "ok"); assert.equal(i.reading, "תקין · 19.11 12:00");
+});
+test("Cloudflare: wrong mail records or a missing sign-in page are red and named", async () => {
+  const mx = await cf({ json: async (u: string) => u.includes("dns.google") ? { Status: 0, Answer: [{ type: 15, data: "10 mx.example.com." }] } : deps().json(u) });
+  assert.equal(mx.level, "bad"); assert.equal(mx.note, "מייל נכנס");
+  const none = await cf({ json: async (u: string) => u.includes("dns.google") ? { Status: 0 } : deps().json(u) });
+  assert.equal(none.level, "bad");
+  const open = await cf({ probe: async (u: string) => u.endsWith("/api/health") ? deps().probe(u) : { status: 200, body: "<html>" } });
+  assert.equal(open.level, "bad"); assert.equal(open.note, "כניסה לכלי התכנון");
+  const other = await cf({ probe: async (u: string) => u.endsWith("/api/health") ? deps().probe(u) : { status: 302, body: "", location: "https://evil.example/?x=.cloudflareaccess.com" } });
+  assert.equal(other.level, "bad");
+});
+test("Cloudflare: a resolver or a site that does not answer is grey", async () => {
+  assert.equal((await cf({ json: async (u: string) => { if (u.includes("dns.google")) throw new Error("down"); return deps().json(u) } })).level, "unknown");
+  assert.equal((await cf({ json: async (u: string) => u.includes("dns.google") ? { Status: 2 } : deps().json(u) })).level, "unknown");
+  assert.equal((await cf({ probe: async (u: string) => u.endsWith("/api/health") ? deps().probe(u) : { status: 503, body: "" } })).level, "unknown");
 });

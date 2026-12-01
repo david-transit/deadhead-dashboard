@@ -99,8 +99,24 @@ export function metaHealth(json: unknown): { level: Level; word: string; note: s
 
 // the planner runs on a personal computer that may be off: no connection is yellow, not red. A sign-in page, a
 // redirect or any other answer does not show that the planner itself works (null = grey).
-export function plannerHealth(r: { status: number; body: string }): Level | null {
+export function plannerHealth(r: Probe): Level | null {
   if (r.status >= 500) return "warn";
   if (r.status !== 200) return null;
   try { return JSON.parse(r.body)?.status === "ok" ? "ok" : null } catch { return null }
+}
+
+export interface Probe { status: number; body: string; location?: string | null }
+
+// DNS answer (type 15 = MX): true = every mail server is Cloudflare's, null = the resolver itself failed
+export function mxOk(json: unknown): boolean | null {
+  const j = json as { Status?: number; Answer?: { type?: number; data?: string }[] } | null;
+  if (j?.Status !== 0) return null;
+  const mx = (j.Answer ?? []).filter(a => a?.type === 15).map(a => String(a.data).toLowerCase().replace(/\.$/, ""));
+  return mx.length > 0 && mx.every(x => x.endsWith(".mx.cloudflare.net"));
+}
+
+// true = the planner sends an unsigned visitor to the Cloudflare Access sign-in; false = it is open or goes elsewhere
+export function gateOk(r: Probe): boolean | null {
+  if (r.status >= 500) return null;
+  try { return r.status === 302 && new URL(r.location ?? "").hostname.endsWith(".cloudflareaccess.com") } catch { return false }
 }
