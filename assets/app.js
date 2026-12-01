@@ -1,6 +1,6 @@
 // ---- app version: bump with tools/bump_version.py (writes APP_VER here and version.json). A browser holding an older
 // index.html sees a different version.json and reloads once with ?v=<new>, which bypasses the cached copy. ----
-const APP_VER="2026-11-23.5";
+const APP_VER="2026-12-01.1";
 (async()=>{try{const r=await fetch("version.json?t="+Date.now(),{cache:"no-store"});const j=await r.json();
   if(j.v&&j.v!==APP_VER){const k="ys_reload_"+j.v;if(sessionStorage.getItem(k)) return;sessionStorage.setItem(k,"1");
     const q=new URLSearchParams(location.search);q.set("v",j.v);location.replace(location.pathname+"?"+q+location.hash)}}catch{}})();
@@ -219,6 +219,10 @@ function gchkHtml(g,n){const x=GCHK&&GCHK.k===rpKey(g)?GCHK:null;if(!x) return "
     <span class="sub">לא נשמר. ההחלטה שלך: לאשר את המסלול שלנו או להזין ק״מ</span></div>
     <div class="rwact"><button type="button" class="btn small primary" data-rgchkok="${n}">אישור מסלול</button><button type="button" class="btn small" data-rgman="${n}" aria-expanded="false">עדכון ק״מ ידני</button></div>
     <div class="rwnote rwman" hidden><label>ק״מ בפועל <input type="number" inputmode="decimal" min="0.1" max="500" step="0.1" autocomplete="off" data-rgmanin="${n}"></label><button type="button" class="btn small primary" data-rgmanok="${n}">הוספה לטיוטה</button><span class="msg err" data-rgmanerr="${n}" role="alert"></span></div>`}
+// "פתיחה ב-Google Maps" (David 1.12.2026): a plain link (Maps URLs, no key, no call from our side). Google's route shows in
+// its own tab only, so nothing of Google is on our page or saved. The points are the ones our km is computed from.
+const gmapsUrl=(a,b)=>"https://www.google.com/maps/dir/?"+new URLSearchParams({api:"1",origin:`${(+a[0]).toFixed(5)},${(+a[1]).toFixed(5)}`,destination:`${(+b[0]).toFixed(5)},${(+b[1]).toFixed(5)}`,travelmode:"driving"});
+const gmapsLink=(a,b,name)=>`<a class="btn small" href="${esc(gmapsUrl(a,b))}" target="_blank" rel="noopener noreferrer" aria-label="פתיחה ב-Google Maps: ${esc(name)} (נפתח בלשונית חדשה)">פתיחה ב־<span lang="en" dir="ltr" translate="no">Google Maps</span></a>`;
 // ---- "אומת מול נסיעות בפועל" (R51, David 22.11.2026): leg gv = [median km, passages] that buses in service drove that day
 // between the same two points (pipeline/gps_verify.py). Close to the leg's km now (max(15%, 0.5 km): pipeline/config.json
 // gps_verify tol_pct / tol_km, the same rule) = verified: not a problem, listed apart. Otherwise, or no passage: stays for a
@@ -567,7 +571,7 @@ async function geomFor(A,B){let row=roadGet(A,B),fresh=false;
 async function legMap(o){const {a,b,km,min,free,frm,to,title,rt}=o,[A,B]=subPair(a,b),ax=hav(a,b);
   const row=roadGet(A,B),m=(row&&row.meta)||rt||{};
   const info=`<div class="mapkv"><span><b>${kmTxt(km)}</b> ק״מ בכביש</span><span><b>${kmTxt(ax)}</b> ק״מ בקו אווירי</span><span><b>${min==null?"–":nf(Math.round(min))}</b> דק׳ נסיעה</span>${free!=null?`<span><b>${nf(Math.round(free))}</b> דק׳ פנויות</span>`:""}</div>
-    <div class="sub">${esc(frm||"")} ← ${esc(to||"")}${m.via&&m.via.id?` · דרך נקודת מעבר מאושרת: ${esc(m.via.name)}`:""}${A!==a||B!==b?" · לפי נקודת עיגון לתחנה":""}${m.fix?" · מסלול שתוקן אוטומטית (הצמדה לכביש)":""}</div>`;
+    <div class="sub">${esc(frm||"")} ← ${esc(to||"")}${m.via&&m.via.id?` · דרך נקודת מעבר מאושרת: ${esc(m.via.name)}`:""}${A!==a||B!==b?" · לפי נקודת עיגון לתחנה":""}${m.fix?" · מסלול שתוקן אוטומטית (הצמדה לכביש)":""}</div><div class="rwact">${gmapsLink(A,B,(frm||"")+" ← "+(to||""))}</div>`;
   const c=await YMAP.open({title,info:(o.head||"")+info,actions:o.actions||"",fit:[a,b],back:o.back});if(!c) return null;
   c.line([a,b],{color:"#666",dash:true,weight:3,label:"קו אווירי"}).point(a,{label:"מוצא: "+(frm||""),fill:"#2E9E5B"}).point(b,{label:"יעד: "+(to||""),fill:"#C0392B"});
   if(A!==a) c.point(A,{label:"נקודת עיגון",fill:"#F1C40F",r:6}); if(B!==b) c.point(B,{label:"נקודת עיגון",fill:"#F1C40F",r:6});
@@ -655,7 +659,7 @@ function drawRouteList(){const box=$("#rwList");if(!box) return;
       ${gchkHtml(g,n)}
       ${g.legs[0].i.kmmanold?`<div class="sub edtm">ק״מ הוזן ידנית: ${kmTxt(g.legs[0].i.kmmanold.km)} (${rkmWhen(g.legs[0].i.kmmanold)}), כשאצלנו היו ${kmTxt(g.legs[0].i.kmmanold.our_km)} ק״מ; עכשיו ${kmTxt(g.km)}. אפשר לבדוק שוב</div>`:""}
       <div class="rwveh" role="group" aria-label="הצג סידור">${g.legs.map(x=>`<button type="button" class="btn small" data-rgv="${esc(x.veh)}" data-rgs="${x.start}" aria-label="הצג סידור של רכב ${esc(x.veh)}, הנסיעה הריקה של ${fmt(x.start)}">הצג סידור · ${esc(x.veh)} · ${fmt(x.start)}</button>`).join("")}</div>
-      <div class="rwact"><button type="button" class="btn small" data-rgmap="${n}">הצג על מפה</button>${canEdit()?`<button type="button" class="btn small" data-rgvia="${n}">הצע נקודת מעבר</button><button type="button" class="btn small" data-rgnote="${n}">הערה</button><button type="button" class="btn small primary" data-rgsend="${n}" ${dr||RSENT[k]?"disabled":""}>${RSENT[k]?"נשלח לבדיקה":dr?"בטיוטה":"שלח לבדיקה"}</button>${g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg")?`<button type="button" class="btn small" data-rgok="${n}">מסלול תקין</button>`:""}`:""}</div>
+      <div class="rwact"><button type="button" class="btn small" data-rgmap="${n}">הצג על מפה</button>${gmapsLink(g.A,g.B,g.frm+" ← "+g.to)}${canEdit()?`<button type="button" class="btn small" data-rgvia="${n}">הצע נקודת מעבר</button><button type="button" class="btn small" data-rgnote="${n}">הערה</button><button type="button" class="btn small primary" data-rgsend="${n}" ${dr||RSENT[k]?"disabled":""}>${RSENT[k]?"נשלח לבדיקה":dr?"בטיוטה":"שלח לבדיקה"}</button>${g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg")?`<button type="button" class="btn small" data-rgok="${n}">מסלול תקין</button>`:""}`:""}</div>
       ${g.ok&&g.kinds.has("okchg")?`<div class="sub edtm">סומן כמסלול תקין ב־${kmTxt(g.ok.km)} ק״מ; עכשיו ${kmTxt(g.km)} ק״מ. אפשר לסמן שוב</div>`:""}
       ${dr?`<div class="sub edtm">טיוטה: ${esc(dr.text||"לבדיקה")}${dr.proposed_via?" · הוצעה נקודת מעבר":""} · תישלח ב"שמירה"</div>`:""}
       <div class="rwnote" hidden><textarea rows="2" maxlength="2000" aria-label="הערה על המסלול" placeholder="בלי שמות של אנשים ובלי כתובות פרטיות"></textarea><button type="button" class="btn small" data-rgnoteok="${n}">הוספה לטיוטה</button></div>
