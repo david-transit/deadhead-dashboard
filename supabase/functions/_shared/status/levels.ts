@@ -81,3 +81,26 @@ export function manualLevel(checkedOn: string | null, today: string): Level {
   if (!checkedOn) return "warn";
   return daysBetween(checkedOn, today) > 30 ? "warn" : "manual";
 }
+
+// Meta Graph, phone number node: health_status{can_send_message, entities[]} and quality_rating. Anything we do not
+// recognise returns null (grey): never green on a guess.
+export function metaHealth(json: unknown): { level: Level; word: string; note: string | null } | null {
+  type Entity = { can_send_message?: string; additional_info?: string[]; errors?: { error_description?: string }[] };
+  const j = json as { health_status?: { can_send_message?: string; entities?: Entity[] }; quality_rating?: string } | null;
+  const h = j?.health_status;
+  const send = ({ AVAILABLE: "ok", LIMITED: "warn", BLOCKED: "bad" } as Record<string, Level>)[h?.can_send_message ?? ""];
+  if (!send) return null;
+  const q: Level = j?.quality_rating === "RED" ? "bad" : j?.quality_rating === "YELLOW" ? "warn" : "ok";
+  const why = (Array.isArray(h?.entities) ? h.entities : []).filter(e => e?.can_send_message && e.can_send_message !== "AVAILABLE")
+    .flatMap(e => [...(e.errors ?? []).map(x => x?.error_description), ...(e.additional_info ?? [])]).find(x => typeof x === "string" && x);
+  const word = send === "bad" ? "חסום" : send === "warn" ? "מוגבל" : q === "ok" ? "תקין" : "איכות נמוכה";
+  return { level: worst(send, q), word, note: why ? String(why).slice(0, 120) : null };
+}
+
+// the planner runs on a personal computer that may be off: no connection is yellow, not red. A sign-in page, a
+// redirect or any other answer does not show that the planner itself works (null = grey).
+export function plannerHealth(r: { status: number; body: string }): Level | null {
+  if (r.status >= 500) return "warn";
+  if (r.status !== 200) return null;
+  try { return JSON.parse(r.body)?.status === "ok" ? "ok" : null } catch { return null }
+}

@@ -19,6 +19,8 @@ function deps(over: Partial<Deps> = {}): Deps {
       if (u.includes("rdap")) return { events: [{ eventAction: "expiration", eventDate: "2027-11-15T00:00:00Z" }] };
       throw new Error("unexpected " + u);
     },
+    meta: async () => ({ health_status: { can_send_message: "AVAILABLE" }, quality_rating: "GREEN" }),
+    probe: async () => ({ status: 200, body: '{"status":"ok"}' }),
     ...over,
   };
 }
@@ -62,8 +64,8 @@ test("figures() fails: database rows grey, days.js and RDAP still computed", asy
   assert.equal(b.nightly.level, "ok"); assert.equal(b.domain.level, "ok");
 });
 test("manual row not checked for 31 days is yellow", async () => {
-  const f = { ...FIG, manual: FIG.manual.map(m => m.key === "m_meta" ? { ...m, checked_on: "2026-10-19" } : m) };
-  assert.equal(by(await collect(deps({ figures: async () => f }), [], NOW)).m_meta.level, "warn");
+  const f = { ...FIG, manual: FIG.manual.map(m => m.key === "m_cloudflare" ? { ...m, checked_on: "2026-10-19" } : m) };
+  assert.equal(by(await collect(deps({ figures: async () => f }), [], NOW)).m_cloudflare.level, "warn");
 });
 test("red keeps its red_since", async () => {
   const prev = (await collect(deps(), [], NOW)).map(i => i.key === "blockers" ? { ...i, red_since: "2026-11-18T00:00:00Z" } : i);
@@ -72,4 +74,48 @@ test("red keeps its red_since", async () => {
 
 test("the day list is read from the public hash list (operator files are in private Storage)", () => {
   assert.equal(DAYS_URL("derech-egged"), "https://yalla-sa.app/deadhead-dashboard/data/derech-egged/hashes.json");
+});
+
+// automatic checks (David 1.12): WhatsApp account through Meta, and the planner's own health address
+const metaOf = async (m: () => Promise<unknown>, prev: Item[] = []) => by(await collect(deps({ meta: m }), prev, NOW)).m_meta;
+test("WhatsApp account: available is green and no longer a manual row", async () => {
+  const i = await metaOf(deps().meta);
+  assert.equal(i.grp, "runs"); assert.equal(i.level, "ok"); assert.equal(i.reading, "תקין · 19.11 12:00");
+});
+test("WhatsApp account: limited is yellow with Meta's reason, blocked is red", async () => {
+  const lim = await metaOf(async () => ({ health_status: { can_send_message: "LIMITED", entities: [{ entity_type: "BUSINESS", can_send_message: "LIMITED", additional_info: ["Business not verified"] }] }, quality_rating: "GREEN" }));
+  assert.equal(lim.level, "warn"); assert.equal(lim.reading, "מוגבל · 19.11 12:00"); assert.equal(lim.note, "Business not verified");
+  const bl = await metaOf(async () => ({ health_status: { can_send_message: "BLOCKED", entities: [{ entity_type: "WABA", can_send_message: "BLOCKED", errors: [{ error_code: 1, error_description: "Payment missing" }] }] } }));
+  assert.equal(bl.level, "bad"); assert.equal(bl.note, "Payment missing");
+});
+test("WhatsApp account: low quality rating is not green", async () => {
+  const h = { can_send_message: "AVAILABLE" };
+  assert.equal((await metaOf(async () => ({ health_status: h, quality_rating: "YELLOW" }))).level, "warn");
+  assert.equal((await metaOf(async () => ({ health_status: h, quality_rating: "RED" }))).level, "bad");
+});
+test("WhatsApp account: a failed or unexpected answer is grey, never green", async () => {
+  assert.equal((await metaOf(async () => { throw new Error("401") })).level, "unknown");
+  assert.equal((await metaOf(async () => ({}))).level, "unknown");
+  assert.equal((await metaOf(async () => ({ health_status: { can_send_message: "NEW_VALUE" } }))).level, "unknown");
+});
+test("an old manual reading is not shown once the automatic check fails", async () => {
+  const prev = [{ ...(await collect(deps(), [], NOW)).find(i => i.key === "m_meta")!, grp: "manual" as const, level: "manual" as const, reading: "נבדק ידנית: 19.11" }];
+  const i = await metaOf(async () => { throw new Error("401") }, prev);
+  assert.equal(i.reading, "—"); assert.equal(i.level, "unknown");
+});
+const planner = async (status: number, body = "") => by(await collect(deps({ probe: async () => ({ status, body }) }), [], NOW)).m_planner;
+test("planner server: its own health answer is green; no connection is yellow, not red (a personal computer)", async () => {
+  assert.equal((await planner(200, '{"status":"ok"}')).level, "ok");
+  const off = await planner(530, "error code: 1033");
+  assert.equal(off.level, "warn"); assert.equal(off.reading, "לא מחובר · 19.11 12:00");
+  assert.equal((await planner(502)).level, "warn");
+});
+test("planner server: a login page or any other answer is grey, it does not prove the server works", async () => {
+  assert.equal((await planner(302)).level, "unknown");
+  assert.equal((await planner(200, "<html>sign in</html>")).level, "unknown");
+  assert.equal((await planner(404)).level, "unknown");
+});
+test("the automatic rows survive a database failure", async () => {
+  const b = by(await collect(deps({ figures: async () => { throw new Error("db") } }), [], NOW));
+  assert.equal(b.m_meta.level, "ok"); assert.equal(b.m_planner.level, "ok"); assert.equal(b.m_cloudflare.level, "unknown");
 });
