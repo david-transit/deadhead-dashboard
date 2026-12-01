@@ -15,15 +15,15 @@ function grab(name) {
   for (let j = i + 1; j < LINES.length && /^\s/.test(LINES[j]); j++) out.push(LINES[j]);
   return out.join("\n");
 }
-const NAMES = ["nf", "esc", "pk", "kmTxt", "rokChanged", "rokKey", "rkmM", "rkmOf", "rkmWhen", "manualDay", "legProblems", "GCHKERR", "gchkErr", "gchkHtml", "gmapsUrl", "gmapsLink"];
+const NAMES = ["nf", "esc", "pk", "kmTxt", "rokChanged", "rokKey", "rkmM", "rkmOf", "rkmWhen", "ROK_NEAR_KM", "RKF", "rkmCan", "rkmBtn", "rkmForm", "manualDay", "legProblems", "GCHKERR", "gchkErr", "gchkHtml", "gmapsUrl", "gmapsLink"];
 function app(state = {}) {
   const body = `
-    let DRAFT={rkm:{}},DV=0,RKM=[],RKMM=null,RKMV=-1,RKMBY={},GCHK=null;
+    let DRAFT={rkm:{}},DV=0,RKM=[],RKMM=null,RKMV=-1,RKMBY={},GCHK=null,EDIT=true;const canEdit=()=>EDIT;
     const subPair=(a,b)=>[a,b], hav=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])*111, ROUTE={unresolved:()=>false}, rokOf=()=>null, gvOk=()=>false,
       rpKey=g=>g.k, errText=e=>String(e&&e.message||e);
     ${NAMES.map(grab).join("\n")}
-    return {manualDay,legProblems,gchkHtml,gchkErr,gmapsUrl,gmapsLink,rkmM,
-      set(o){if("RKM" in o){RKM=o.RKM;RKMM=null}if("DRAFT" in o){DRAFT=o.DRAFT;DV++}if("GCHK" in o) GCHK=o.GCHK;if("RKMBY" in o) RKMBY=o.RKMBY}}`;
+    return {manualDay,legProblems,gchkHtml,gchkErr,gmapsUrl,gmapsLink,rkmM,rkmBtn,rkmForm,
+      set(o){if("EDIT" in o) EDIT=o.EDIT;if("RKM" in o){RKM=o.RKM;RKMM=null}if("DRAFT" in o){DRAFT=o.DRAFT;DV++}if("GCHK" in o) GCHK=o.GCHK;if("RKMBY" in o) RKMBY=o.RKMBY}}`;
   const a = new Function(body)();
   a.set(state);
   return a;
@@ -83,17 +83,44 @@ test("check result: Google's km beside ours, credited 'Google Maps' in English, 
   assert.match(h, /<span lang="en" dir="ltr">Google Maps<\/span>: <b>6\.3<\/b> ק״מ/);
   assert.match(h, /שלנו: <b>10<\/b> ק״מ/);
   assert.match(h, /data-rgchkok="0">אישור מסלול</);
-  assert.match(h, /data-rgman="0"[^>]*>עדכון ק״מ ידני</);
+  assert.ok(!/data-rkt|<input/.test(h), "the manual km does not depend on the check");
   assert.match(h, /role="status"/);
 });
 
 test("the manual km field starts empty: no value, no placeholder, and Google's km is nowhere in it", () => {
   const a = app({ GCHK: { k: "g1", km: 6.3 } });
-  const h = a.gchkHtml(G, 0);
-  const man = h.slice(h.indexOf('class="rwnote rwman"'));
-  const input = man.match(/<input[^>]*>/)[0];
-  assert.ok(!/\bvalue=/.test(input) && !/placeholder=/.test(input) && !/list=/.test(input), input);
+  const man = a.rkmForm(leg(10), "w0"), input = man.match(/<input[^>]*>/)[0];
+  assert.ok(!/value=/.test(input) && !/placeholder=/.test(input) && !/list=/.test(input), input);
   assert.ok(!man.includes("6.3") && !man.includes("6,3"), "Google's km is not offered in the manual part");
+  assert.match(man, /לא להעתיק מספר/);
+});
+
+test("manual km on every empty leg between trips, without a check and without a warning; editors only", () => {
+  const a = app();
+  assert.match(a.rkmBtn(leg(1.5), "m"), /עדכון ק״מ ידני/);
+  for (const x of [{ overlap: true }, { wait: true }, { est: true }, { km: null }, { kind: "trip" }]) assert.equal(a.rkmBtn(leg(10, x), "m"), "");
+  assert.equal(a.rkmBtn(undefined, "m"), ""); // a night leg
+  const v = app({ EDIT: false });
+  assert.equal(v.rkmBtn(leg(10), "m") + v.rkmForm(leg(10), "m"), "");
+  assert.match(grab("drawRouteList"), /rkmBtn\(g\.legs\[0\]\.i,"w"\+n\)/);
+  assert.match(grab("legMap"), /rkmBtn\(o\.leg,"m"\)/);
+  assert.match(grab("openRowMap"), /leg:o\.i/);
+});
+
+test("a typed km can be cancelled from the leg itself (the warnings list may be empty)", () => {
+  const a = app({ RKM: [row(6.2, 10.0)] }), i = a.manualDay(day(leg(10))).vehicles[0].items[0];
+  const h = a.rkmForm(i, "m");
+  assert.match(h, /data-rkoff="m"[^>]*>ביטול הק״מ הידני \(6\.2\)/);
+  assert.match(h, /שלנו: 10 ק״מ/); // ours, not the typed one
+  assert.ok(!app().rkmForm(leg(10), "m").includes("data-rkoff"));
+});
+
+test("one decision per segment: every leg of the same segment takes the km and leaves the warnings; other direction, far or other places do not", () => {
+  const a = app({ RKM: [row(6.2, 10.0, { origin: "הדסה", destination: "מבשרת" })] });
+  const near = [A[0] + 0.001, A[1]], far = [A[0] + 0.01, A[1]]; // ~110 m, ~1.1 km
+  const [e, n, f, other, back] = a.manualDay(day(leg(10), leg(10.1, { a: near }), leg(10.1, { a: far }), leg(10.1, { a: near, frm: "אחר" }), leg(10, { a: B, b: A, frm: "מבשרת", to: "הדסה" }))).vehicles[0].items;
+  for (const i of [e, n]) { assert.equal(i.km, 6.2); assert.equal(a.legProblems(i), null); }
+  for (const i of [f, other, back]) { assert.ok(!i.kmman); assert.ok(a.legProblems(i)); }
 });
 
 test("the result belongs to its warning only, and nothing shows before a check", () => {
