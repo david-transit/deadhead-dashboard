@@ -1,12 +1,13 @@
 // platform_status (yalla-sa control panel tab "מצב הפלטפורמה"): the hourly check, called by pg_cron through pg_net
 // (migrations 20261121100000/101000) and by platform_status_refresh() ("בדיקה עכשיו").
 // Spec: yalla-sa-support/docs/superpowers/specs/2026-11-19-platform-status-design.md.
-// Auth: header x-internal-key = WA_INTERNAL_KEY (the cron reads it from Vault: support_internal_key). No new keys.
+// Auth: header x-internal-key = WA_INTERNAL_KEY (the cron reads it from Vault: support_internal_key). No new keys (WA_TOKEN and WA_PHONE_ID are wa_send's).
 // Flow: previous snapshot -> collect 15 items -> save (red_since first) -> mark the digest day -> send the messages.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { collect, type Figures } from "../_shared/status/collect.ts";
 import { decide, recipients, STATUS_SUBJECT } from "../_shared/status/notify.ts";
 import { ilDate, type Item } from "../_shared/status/levels.ts";
+import { GRAPH } from "../_shared/meta.ts";
 import { sendMail } from "../_shared/mail/send.ts";
 import { supabaseMailDb } from "../_shared/mail/db.ts";
 import { brandFor, safeEq } from "../_shared/mail/http.ts";
@@ -41,6 +42,19 @@ Deno.serve(async (req) => {
       figures: () => rpc<Figures>("status_figures"),
       text: async (u) => (await get(u)).text(),
       json: async (u) => (await get(u, u.startsWith("https://api.github.com/"))).json(),
+      meta: async () => {
+        const token = Deno.env.get("WA_TOKEN"), phoneId = Deno.env.get("WA_PHONE_ID");
+        if (!token || !phoneId) throw new Error("wa_not_configured");
+        // the error text never includes the address or the token
+        const r = await fetch(`${GRAPH}/${phoneId}?fields=health_status,quality_rating`,
+          { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
+        if (!r.ok) { console.error("platform_status meta", r.status); throw new Error("meta " + r.status) }
+        return r.json();
+      },
+      probe: async (u) => {
+        const r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(10000), headers: { "User-Agent": "yalla-sa-status" } });
+        return { status: r.status, body: (await r.text()).slice(0, 500) };
+      },
     }, snap.items, now);
     const d = decide(snap.items, items, now, snap.last_digest_on);
     // saved before sending: a second run right after (cron + "בדיקה עכשיו") sees red_since / the digest day and stays quiet

@@ -2,18 +2,21 @@
 // Every source is tried on its own; a source that fails turns only its rows grey ("unknown"), keeps their last
 // value, and after 24 hours grey the row turns yellow (§2.5).
 import { type Grp, type Item, type Level, pctLevel, worst, ilDate, dm, lastDay, nightlyLevel, runSummary,
-  rdapExpiry, domainLevel, manualLevel } from "./levels.ts";
+  rdapExpiry, domainLevel, manualLevel, metaHealth, plannerHealth } from "./levels.ts";
 
 export interface Figures { wa_spend: number; wa_cap: number; g_day: number; g_month: number;
   mail_day: number; mail_month: number; mail_cap: number; db_bytes: number;
   alert_channel: string; manual: { key: string; checked_on: string | null }[] }
-export interface Deps { figures(): Promise<Figures>; text(url: string): Promise<string>; json(url: string): Promise<unknown> }
+export interface Deps { figures(): Promise<Figures>; text(url: string): Promise<string>; json(url: string): Promise<unknown>;
+  meta(): Promise<unknown>; probe(url: string): Promise<{ status: number; body: string }> }
 
 export const GH_REPO = "david-transit/deadhead-dashboard";
 export const NIGHTLY_SLUGS = ["derech-egged"];
 // deadhead.yalla-sa.app answers 525 from the server side today; the Pages path under yalla-sa.app is the same file
 // the operator files moved to private Storage (22.11); the public hash list in the repo names every built day
 export const DAYS_URL = (s: string) => "https://yalla-sa.app/deadhead-dashboard/data/" + s + "/hashes.json";
+// the planner's own health address: it answers before the sign-in page, from the planner process itself
+export const PLANNER_URL = "https://app.yalla-sa.app/api/health";
 export const RDAP_URL = "https://rdap.org/domain/yalla-sa.app";
 export const WA_NOTE = "ממתין לאימות העסק";
 const GH = "https://api.github.com/repos/" + GH_REPO;
@@ -33,9 +36,9 @@ export const CATALOG: { key: string; grp: Grp; title: string; explain: string; l
   { key: "domain", grp: "runs", title: "דומיין yalla-sa.app", explain: "תאריך חידוש" },
   { key: "m_cloudflare", grp: "manual", title: "Cloudflare", explain: "מייל נכנס וכניסה לכלי התכנון", link: "https://dash.cloudflare.com" },
   { key: "m_supabase", grp: "manual", title: "תעבורת Supabase", explain: "תעבורה והפעלות של פונקציות", link: "https://supabase.com/dashboard/project/xghfcdgettrcdciwwzbl/usage" },
-  { key: "m_meta", grp: "manual", title: "חשבון Meta", explain: "מצב חשבון הוואטסאפ", link: "https://business.facebook.com/wa/manage/" },
+  { key: "m_meta", grp: "runs", title: "חשבון Meta", explain: "מצב חשבון הוואטסאפ", link: "https://business.facebook.com/wa/manage/" },
   { key: "m_google_billing", grp: "manual", title: "חיוב Google Cloud", explain: "חיוב בפועל ותקציב", link: "https://console.cloud.google.com/billing" },
-  { key: "m_planner", grp: "manual", title: "שרת התכנון", explain: "לא נבדק אוטומטית", link: "https://app.yalla-sa.app" },
+  { key: "m_planner", grp: "runs", title: "שרת התכנון", explain: "כלי התכנון עונה מהמחשב שמריץ אותו", link: "https://app.yalla-sa.app" },
 ];
 
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
@@ -93,6 +96,16 @@ export async function collect(d: Deps, prev: Item[], now: Date): Promise<Item[]>
       if (!exp) throw new Error("rdap");
       return { domain: { level: domainLevel(exp, now), reading: `בתוקף עד ${dmy(exp)}` } };
     }),
+    attempt(["m_meta"], async () => {
+      const r = metaHealth(await d.meta());
+      if (!r) throw new Error("meta");
+      return { m_meta: { level: r.level, reading: `${r.word} · ${dm(today)} ${ilTime(now)}`, note: r.note } };
+    }),
+    attempt(["m_planner"], async () => {
+      const l = plannerHealth(await d.probe(PLANNER_URL));
+      if (!l) throw new Error("planner");
+      return { m_planner: { level: l, reading: `${l === "ok" ? "עונה" : "לא מחובר"} · ${dm(today)} ${ilTime(now)}` } };
+    }),
   ]);
 
   const before = new Map(prev.map(i => [i.key, i]));
@@ -101,7 +114,7 @@ export async function collect(d: Deps, prev: Item[], now: Date): Promise<Item[]>
     const base = { key: c.key, ord, grp: c.grp, title: c.title, explain: c.explain };
     if (failed.has(c.key) || !got[c.key]) {
       const since = p?.unknown_since ?? iso;
-      return { ...base, value: p?.value ?? null, cap: p?.cap ?? null, reading: p?.reading ?? "—", link: p?.link ?? c.link ?? null,
+      return { ...base, value: p?.value ?? null, cap: p?.cap ?? null, reading: p && p.grp === c.grp ? p.reading : "—", link: p?.link ?? c.link ?? null,
         level: now.getTime() - Date.parse(since) >= 86400000 ? "warn" : "unknown", note: `לא נבדק – ${ilTime(now)}`,
         checked_at: p?.checked_at ?? iso, unknown_since: since, red_since: p?.red_since ?? null }; // red stays remembered while grey (no second alert)
     }
