@@ -33,7 +33,7 @@ jobs:
       # The encrypted day files live in the private Storage bucket; the nightly keeps a copy in the Actions cache (same path
       # and key prefix as nightly.yml). Read only and no Storage key here; each day must match data/<slug>/hashes.json.
       - name: Restore operator data copy (encrypted)
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: data/${{ inputs.operator || 'derech-egged' }}/*.js
           key: opdata-${{ inputs.operator || 'derech-egged' }}-none
@@ -64,14 +64,14 @@ jobs:
 
       - name: Restore OSRM bus-strict graph
         id: cstrict
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/osrm/bus-strict
           key: osrm-bus-strict-v26.10.0-${{ steps.osrmkey.outputs.week }}-${{ hashFiles('pipeline/osrm/profiles/*.lua', 'pipeline/osrm/local/*') }}
 
       - name: Restore OSRM bus-relaxed graph
         id: crelaxed
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/osrm/bus-relaxed
           key: osrm-bus-relaxed-v26.10.0-${{ steps.osrmkey.outputs.week }}-${{ hashFiles('pipeline/osrm/profiles/*.lua', 'pipeline/osrm/local/*') }}
