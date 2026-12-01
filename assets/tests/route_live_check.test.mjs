@@ -15,14 +15,14 @@ function grab(name) {
   for (let j = i + 1; j < LINES.length && /^\s/.test(LINES[j]); j++) out.push(LINES[j]);
   return out.join("\n");
 }
-const NAMES = ["nf", "esc", "pk", "kmTxt", "rokChanged", "rokKey", "rkmM", "rkmOf", "rkmWhen", "manualDay", "legProblems", "GCHKERR", "gchkErr", "gchkHtml"];
+const NAMES = ["nf", "esc", "pk", "kmTxt", "rokChanged", "rokKey", "rkmM", "rkmOf", "rkmWhen", "manualDay", "legProblems", "GCHKERR", "gchkErr", "gchkHtml", "gmapsUrl", "gmapsLink"];
 function app(state = {}) {
   const body = `
     let DRAFT={rkm:{}},DV=0,RKM=[],RKMM=null,RKMV=-1,RKMBY={},GCHK=null;
     const subPair=(a,b)=>[a,b], hav=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])*111, ROUTE={unresolved:()=>false}, rokOf=()=>null, gvOk=()=>false,
       rpKey=g=>g.k, errText=e=>String(e&&e.message||e);
     ${NAMES.map(grab).join("\n")}
-    return {manualDay,legProblems,gchkHtml,gchkErr,rkmM,
+    return {manualDay,legProblems,gchkHtml,gchkErr,gmapsUrl,gmapsLink,rkmM,
       set(o){if("RKM" in o){RKM=o.RKM;RKMM=null}if("DRAFT" in o){DRAFT=o.DRAFT;DV++}if("GCHK" in o) GCHK=o.GCHK;if("RKMBY" in o) RKMBY=o.RKMBY}}`;
   const a = new Function(body)();
   a.set(state);
@@ -129,4 +129,19 @@ test("Google's km stays in memory, in the warnings list only: no storage, no log
 
 test("the check is offered only to users with the capability, next to a 'לבדיקה ידנית' warning", () => {
   assert.match(grab("drawRouteList"), /canEdit\(\)&&manual\(g\.legs\[0\]\.i,g\.kinds\)\?`<button[^`]*data-rgchk/);
+});
+
+test("a plain link opens the leg in Google Maps: from the leg's own points, driving, new tab, nothing of Google on our page", () => {
+  const a = app(), u = new URL(a.gmapsUrl(A, B));
+  assert.equal(u.origin + u.pathname, "https://www.google.com/maps/dir/");
+  assert.deepEqual(Object.fromEntries(u.searchParams), { api: "1", origin: "31.76635,35.14881", destination: "31.79996,35.14805", travelmode: "driving" });
+  const h = a.gmapsLink(A, B, 'הדסה "א" ← מבשרת');
+  assert.match(h, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(h, /נפתח בלשונית חדשה/);
+  assert.ok(!h.includes('"א"'), "the place name is escaped in the label");
+  assert.match(h, /href="[^"]*&amp;origin=/);
+});
+test("the link is next to 'הצג על מפה' in the warnings list and in the map of an empty leg, for viewers too", () => {
+  assert.match(grab("drawRouteList"), /data-rgmap="\$\{n\}">הצג על מפה<\/button>\$\{gmapsLink\(g\.A,g\.B,/);
+  assert.match(grab("legMap"), /gmapsLink\(A,B,/);
 });
