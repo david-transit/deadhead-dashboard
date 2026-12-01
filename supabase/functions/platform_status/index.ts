@@ -7,7 +7,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { collect, type Figures } from "../_shared/status/collect.ts";
 import { decide, recipients, STATUS_SUBJECT } from "../_shared/status/notify.ts";
 import { ilDate, type Item } from "../_shared/status/levels.ts";
-import { GRAPH } from "../_shared/meta.ts";
+import { GRAPH } from "../_shared/graph.ts";
 import { sendMail } from "../_shared/mail/send.ts";
 import { supabaseMailDb } from "../_shared/mail/db.ts";
 import { brandFor, safeEq } from "../_shared/mail/http.ts";
