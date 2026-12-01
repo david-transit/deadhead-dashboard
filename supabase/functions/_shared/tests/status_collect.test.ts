@@ -5,7 +5,7 @@ import type { Item } from "../status/levels.ts";
 
 const NOW = new Date("2026-11-19T10:00:00Z");
 const FIG: Figures = { wa_spend: 0, wa_cap: 20, g_day: 50, g_month: 350, mail_day: 12, mail_month: 140, mail_cap: 100,
-  db_bytes: 16 * 1048576, alert_channel: "email",
+  db_bytes: 16 * 1048576, storage_bytes: 30 * 1048576, alert_channel: "email",
   manual: CATALOG.filter(c => c.grp === "manual").map(c => ({ key: c.key, checked_on: "2026-11-19" })) };
 const run = (conclusion: string, created_at: string) => ({ status: "completed", conclusion, created_at, html_url: "https://gh/run" });
 function deps(over: Partial<Deps> = {}): Deps {
@@ -28,21 +28,22 @@ function deps(over: Partial<Deps> = {}): Deps {
 }
 const by = (items: Item[]) => Object.fromEntries(items.map(i => [i.key, i]));
 
-test("all fine: 15 items in catalog order, readings", async () => {
+test("all fine: 16 items in catalog order, readings", async () => {
   const items = await collect(deps(), [], NOW);
-  assert.equal(items.length, 15);
-  assert.deepEqual(items.map(i => i.ord), [...Array(15).keys()]);
+  assert.equal(items.length, 16);
+  assert.deepEqual(items.map(i => i.ord), [...Array(16).keys()]);
   const b = by(items);
   assert.equal(b.mail_day.level, "ok"); assert.equal(b.mail_day.reading, "12 מתוך 100");
   assert.equal(b.google_routes.reading, "350 מתוך 4,500 · היום 50 מתוך 300");
   assert.equal(b.m_planner.title, "שרת התכנון"); // no personal names in messages (spec §3)
   assert.equal(b.gh_cache.reading, "1.4GB מתוך 10GB");
   assert.equal(b.db_size.reading, "16MB מתוך 500MB");
+  assert.equal(b.storage_size.reading, "30MB מתוך 1GB"); assert.equal(b.storage_size.level, "ok");
   assert.equal(b.wa_spend.reading, "0 ₪ מתוך 20 ₪"); assert.equal(b.wa_spend.note, "ממתין לאימות העסק");
   assert.equal(b.nightly.level, "ok"); assert.equal(b.nightly.reading, "היום האחרון: 17.11");
   assert.equal(b.blockers.level, "bad"); assert.equal(b.blockers.red_since, NOW.toISOString());
   assert.equal(b.domain.reading, "בתוקף עד 15.11.2027");
-  assert.equal(b.m_supabase.level, "manual"); assert.equal(b.m_supabase.reading, "נבדק ידנית: 19.11");
+  assert.equal(b.m_supabase.level, "ok"); assert.equal(b.m_supabase.reading, "נבדק ידנית: 19.11");
 });
 test("GitHub 403: its three rows grey with the previous value; others fine", async () => {
   const prev = await collect(deps(), [], NOW);
@@ -62,12 +63,17 @@ test("grey for more than 24 hours turns yellow", async () => {
 });
 test("figures() fails: database rows grey, days.js and RDAP still computed", async () => {
   const b = by(await collect(deps({ figures: async () => { throw new Error("db") } }), [], NOW));
-  for (const k of ["wa_spend", "google_routes", "mail_day", "mail_month", "db_size"]) assert.equal(b[k].level, "unknown");
+  for (const k of ["wa_spend", "google_routes", "mail_day", "mail_month", "db_size", "storage_size"]) assert.equal(b[k].level, "unknown");
   assert.equal(b.nightly.level, "ok"); assert.equal(b.domain.level, "ok");
 });
 test("manual row not checked for 31 days is yellow", async () => {
   const f = { ...FIG, manual: FIG.manual.map(m => m.key === "m_supabase" ? { ...m, checked_on: "2026-10-19" } : m) };
   assert.equal(by(await collect(deps({ figures: async () => f }), [], NOW)).m_supabase.level, "warn");
+});
+test("manual row not opened for more than 60 days is red", async () => {
+  const f = { ...FIG, manual: FIG.manual.map(m => m.key === "m_supabase" ? { ...m, checked_on: "2026-09-19" } : m) };
+  const i = by(await collect(deps({ figures: async () => f }), [], NOW)).m_supabase;
+  assert.equal(i.level, "bad"); assert.equal(i.red_since, NOW.toISOString());
 });
 test("red keeps its red_since", async () => {
   const prev = (await collect(deps(), [], NOW)).map(i => i.key === "blockers" ? { ...i, red_since: "2026-11-18T00:00:00Z" } : i);
@@ -152,6 +158,7 @@ test("a manual row says it was opened when a person opened the link, and leads t
   const b = by(await collect(deps({ figures: async () => f }), [], NOW));
   assert.equal(b.m_supabase.reading, "נפתח לבדיקה: 19.11");
   assert.equal(b.m_google_billing.reading, "נבדק ידנית: 19.11");
-  assert.match(b.m_supabase.link!, /\/org\/[a-z]+\/usage\?projectRef=xghfcdgettrcdciwwzbl$/);
+  assert.match(b.m_supabase.link!, /\/org\/[a-z]+\/usage$/); // the whole organization: the page shows the quotas
+  assert.equal(b.m_supabase.note, "מכסה בחינם: תעבורה 5GB · הפעלות 500,000 · משתמשים 50,000"); assert.equal(b.m_google_billing.note, null);
   assert.match(b.m_google_billing.link!, /\/billing\/linkedaccount$/);
 });

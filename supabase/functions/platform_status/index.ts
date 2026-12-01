@@ -2,7 +2,7 @@
 // (migrations 20261121100000/101000) and by platform_status_refresh() ("בדיקה עכשיו").
 // Spec: yalla-sa-support/docs/superpowers/specs/2026-11-19-platform-status-design.md.
 // Auth: header x-internal-key = WA_INTERNAL_KEY (the cron reads it from Vault: support_internal_key). No new keys (WA_TOKEN and WA_PHONE_ID are wa_send's).
-// Flow: previous snapshot -> collect 15 items -> save (red_since first) -> mark the digest day -> send the messages.
+// Flow: previous snapshot -> collect 16 items -> save (red_since first) -> mark the digest day -> send the messages.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { collect, type Figures } from "../_shared/status/collect.ts";
 import { decide, recipients, STATUS_SUBJECT } from "../_shared/status/notify.ts";
