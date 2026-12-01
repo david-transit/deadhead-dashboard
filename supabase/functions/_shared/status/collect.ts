@@ -6,7 +6,7 @@ import { type Grp, type Item, type Level, pctLevel, worst, ilDate, dm, lastDay, 
 
 export interface Figures { wa_spend: number; wa_cap: number; g_day: number; g_month: number;
   mail_day: number; mail_month: number; mail_cap: number; db_bytes: number;
-  alert_channel: string; manual: { key: string; checked_on: string | null }[] }
+  alert_channel: string; manual: { key: string; checked_on: string | null; opened?: boolean }[] }
 export interface Deps { figures(): Promise<Figures>; text(url: string): Promise<string>; json(url: string): Promise<unknown>;
   meta(): Promise<unknown>; probe(url: string): Promise<Probe> }
 
@@ -37,9 +37,9 @@ export const CATALOG: { key: string; grp: Grp; title: string; explain: string; l
   { key: "blockers", grp: "runs", title: "בדיקת חוסמים שבועית", explain: "בדיקת דרכים חסומות לאוטובוסים" },
   { key: "domain", grp: "runs", title: "דומיין yalla-sa.app", explain: "תאריך חידוש" },
   { key: "m_cloudflare", grp: "runs", title: "Cloudflare", explain: "רשומות המייל הנכנס ודף הכניסה לכלי התכנון", link: "https://dash.cloudflare.com" },
-  { key: "m_supabase", grp: "manual", title: "תעבורת Supabase", explain: "תעבורה והפעלות של פונקציות", link: "https://supabase.com/dashboard/project/xghfcdgettrcdciwwzbl/usage" },
+  { key: "m_supabase", grp: "manual", title: "תעבורת Supabase", explain: "תעבורה והפעלות של פונקציות", link: "https://supabase.com/dashboard/org/hpskpwxzdniohsrtjqsc/usage?projectRef=xghfcdgettrcdciwwzbl" },
   { key: "m_meta", grp: "runs", title: "חשבון Meta", explain: "מצב חשבון הוואטסאפ", link: "https://business.facebook.com/wa/manage/" },
-  { key: "m_google_billing", grp: "manual", title: "חיוב Google Cloud", explain: "חיוב בפועל ותקציב", link: "https://console.cloud.google.com/billing" },
+  { key: "m_google_billing", grp: "manual", title: "חיוב Google Cloud", explain: "חיוב בפועל ותקציב", link: "https://console.cloud.google.com/billing/linkedaccount" },
   { key: "m_planner", grp: "runs", title: "שרת התכנון", explain: "כלי התכנון עונה מהמחשב שמריץ אותו", link: "https://app.yalla-sa.app" },
 ];
 
@@ -72,8 +72,8 @@ export async function collect(d: Deps, prev: Item[], now: Date): Promise<Item[]>
         db_size: { level: pctLevel(f.db_bytes, DB_CAP), value: f.db_bytes, cap: DB_CAP, reading: of(`${n(f.db_bytes / MB)}MB`, "500MB") },
       };
       for (const c of CATALOG.filter(c => c.grp === "manual")) {
-        const on = f.manual.find(m => m.key === c.key)?.checked_on ?? null;
-        r[c.key] = { level: manualLevel(on, today), reading: on ? `נבדק ידנית: ${dm(on)}` : "עוד לא נבדק", link: c.link };
+        const m = f.manual.find(m => m.key === c.key), on = m?.checked_on ?? null;
+        r[c.key] = { level: manualLevel(on, today), reading: on ? `${m?.opened ? "נפתח לבדיקה" : "נבדק ידנית"}: ${dm(on)}` : "עוד לא נבדק", link: c.link };
       }
       return r;
     }),

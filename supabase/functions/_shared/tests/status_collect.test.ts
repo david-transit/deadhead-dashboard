@@ -146,3 +146,12 @@ test("Cloudflare: a resolver or a site that does not answer is grey", async () =
   assert.equal((await cf({ json: async (u: string) => u.includes("dns.google") ? { Status: 2 } : deps().json(u) })).level, "unknown");
   assert.equal((await cf({ probe: async (u: string) => u.endsWith("/api/health") ? deps().probe(u) : { status: 503, body: "" } })).level, "unknown");
 });
+
+test("a manual row says it was opened when a person opened the link, and leads to the result itself", async () => {
+  const f = { ...FIG, manual: FIG.manual.map(m => m.key === "m_supabase" ? { ...m, opened: true } : m) };
+  const b = by(await collect(deps({ figures: async () => f }), [], NOW));
+  assert.equal(b.m_supabase.reading, "נפתח לבדיקה: 19.11");
+  assert.equal(b.m_google_billing.reading, "נבדק ידנית: 19.11");
+  assert.match(b.m_supabase.link!, /\/org\/[a-z]+\/usage\?projectRef=xghfcdgettrcdciwwzbl$/);
+  assert.match(b.m_google_billing.link!, /\/billing\/linkedaccount$/);
+});
