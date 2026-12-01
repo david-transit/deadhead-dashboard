@@ -1,7 +1,7 @@
 name: bus-compare
 
 # Bus vs car review before switching the nightly to bus routing (pipeline/osrm/README.md). Manual only.
-# Routes every unique empty leg of the LIVE day files (main) with bus-strict, bus-relaxed and the public car server, and
+# Routes every unique empty leg of the live day files (encrypted copy in the Actions cache) with bus-strict, bus-relaxed and the public car server, and
 # uploads the result encrypted with the operator key (artifact bus-compare, 3 days). Nothing is committed.
 on:
   push:   # the review branch only (a new workflow cannot be dispatched before it is on main)
@@ -30,14 +30,34 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Live day files from main
+      # The encrypted day files live in the private Storage bucket; the nightly keeps a copy in the Actions cache (same path
+      # and key prefix as nightly.yml). Read only and no Storage key here; each day must match data/<slug>/hashes.json.
+      - name: Restore operator data copy (encrypted)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: data/${{ inputs.operator || 'derech-egged' }}/*.js
+          key: opdata-${{ inputs.operator || 'derech-egged' }}-none
+          restore-keys: opdata-${{ inputs.operator || 'derech-egged' }}-
+
+      - name: Check every day against the public hash list
         env:
           SLUG: ${{ inputs.operator || 'derech-egged' }}
         run: |
           set -eu
           [[ "$SLUG" =~ ^[a-z0-9-]+$ ]] || { echo "bad operator slug"; exit 1; }
-          git checkout origin/main -- "data/$SLUG"
-          ls "data/$SLUG" | head -20
+          python3 - <<'PY'
+          import glob, hashlib, json, os, sys
+          d = "data/" + os.environ["SLUG"]
+          want = json.load(open(d + "/hashes.json", encoding="utf-8"))
+          # line endings normalised, as in pipeline/storage_sync.py sha256()
+          have = {os.path.basename(f)[4:-3]: hashlib.sha256(open(f, "rb").read().replace(b"\r\n", b"\n")).hexdigest()
+                  for f in glob.glob(d + "/day_*.js")}
+          missing, bad, extra = sorted(set(want) - set(have)), sorted(x for x in want if x in have and have[x] != want[x]), sorted(set(have) - set(want))
+          print("days in the hash list:", len(want), "| in the copy:", len(have))
+          if not want or missing or bad or extra:
+              sys.exit(f"operator data copy does not match hashes.json: missing {missing}, different {bad}, not listed {extra}")
+          print("all match:", min(want), "..", max(want))
+          PY
 
       - id: osrmkey
         run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
@@ -89,8 +109,10 @@ jobs:
           [ -n "$DATA_KEY" ] || { echo "key secret missing"; exit 1; }
           KF="$RUNNER_TEMP/data_key"; (umask 077; printf '%s' "$DATA_KEY" > "$KF")
           mkdir -p "$RUNNER_TEMP/out"
-          node pipeline/osrm/compare.js "$KF" "data/$SLUG" "$RUNNER_TEMP/out/bus-compare.js"
-          rm -f "$KF"
+          trap 'rm -f "$KF"' EXIT
+          node pipeline/osrm/compare.js "$KF" "data/$SLUG" "$RUNNER_TEMP/out/bus-compare.js" > "$RUNNER_TEMP/compare.log" || { cat "$RUNNER_TEMP/compare.log"; exit 1; }
+          cat "$RUNNER_TEMP/compare.log"   # counts only
+          grep -qE '^unique pairs [1-9]' "$RUNNER_TEMP/compare.log" || { echo "no legs to compare"; exit 1; }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
