@@ -27,7 +27,7 @@ const MB = 1048576, GB = 1073741824;
 
 export const CATALOG: { key: string; grp: Grp; title: string; explain: string; link?: string; note?: string }[] = [
   { key: "wa_spend", grp: "cost", title: "וואטסאפ", explain: "הוצאה החודש" },
-  { key: "google_routes", grp: "cost", title: "Google – בדיקת מסלולים", explain: "קריאות החודש" },
+  { key: "google_routes", grp: "cost", title: "Google – בדיקת מסלולים", explain: "קריאות החודש", link: "https://console.cloud.google.com/google/maps-apis/metrics?project=yalla-sa-routes" },
   { key: "mail_day", grp: "free", title: "מיילים היום", explain: "מכסה יומית של Resend" },
   { key: "mail_month", grp: "free", title: "מיילים החודש", explain: "מכסה חודשית של Resend" },
   { key: "db_size", grp: "free", title: "מסד הנתונים", explain: "נפח ב־Supabase" },
@@ -41,7 +41,7 @@ export const CATALOG: { key: string; grp: Grp; title: string; explain: string; l
   { key: "m_supabase", grp: "manual", title: "תעבורת Supabase", explain: "תעבורה והפעלות של פונקציות", link: "https://supabase.com/dashboard/org/hpskpwxzdniohsrtjqsc/usage",
     note: "מכסה בחינם: תעבורה 5GB · הפעלות 500,000 · משתמשים 50,000" },
   { key: "m_meta", grp: "runs", title: "חשבון Meta", explain: "מצב חשבון הוואטסאפ", link: "https://business.facebook.com/wa/manage/" },
-  { key: "m_google_billing", grp: "manual", title: "חיוב Google Cloud", explain: "חיוב בפועל ותקציב", link: "https://console.cloud.google.com/billing/linkedaccount" },
+  { key: "m_google_billing", grp: "manual", title: "חיוב Google Cloud", explain: "חיוב בפועל ותקציב", link: "https://console.cloud.google.com/billing/linkedaccount?project=yalla-sa-routes" },
   { key: "m_planner", grp: "runs", title: "שרת התכנון", explain: "כלי התכנון עונה מהמחשב שמריץ אותו", link: "https://app.yalla-sa.app" },
 ];
 
@@ -68,7 +68,7 @@ export async function collect(d: Deps, prev: Item[], now: Date): Promise<Item[]>
         wa_spend: { level: pctLevel(f.wa_spend, f.wa_cap), value: f.wa_spend, cap: f.wa_cap,
           reading: of(`${Math.round(f.wa_spend * 10) / 10} ₪`, `${n(f.wa_cap)} ₪`), note: WA_NOTE },
         google_routes: { level: worst(pctLevel(f.g_month, G_MONTH), pctLevel(f.g_day, G_DAY)), value: f.g_month, cap: G_MONTH,
-          reading: `${of(n(f.g_month), n(G_MONTH))} · היום ${of(n(f.g_day), n(G_DAY))}`, note: "מחקר זמני הנסיעה נספר בנפרד, במחשב." },
+          reading: `${of(n(f.g_month), n(G_MONTH))} · היום ${of(n(f.g_day), n(G_DAY))}`, note: "מחקר זמני הנסיעה נספר בנפרד, במחשב. בדף של Google בוחרים 30 days." },
         mail_day: { level: pctLevel(f.mail_day, f.mail_cap), value: f.mail_day, cap: f.mail_cap, reading: of(n(f.mail_day), n(f.mail_cap)) },
         mail_month: { level: pctLevel(f.mail_month, MAIL_MONTH), value: f.mail_month, cap: MAIL_MONTH, reading: of(n(f.mail_month), n(MAIL_MONTH)) },
         db_size: { level: pctLevel(f.db_bytes, DB_CAP), value: f.db_bytes, cap: DB_CAP, reading: of(`${n(f.db_bytes / MB)}MB`, "500MB") },

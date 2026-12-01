@@ -160,5 +160,7 @@ test("a manual row says it was opened when a person opened the link, and leads t
   assert.equal(b.m_google_billing.reading, "נבדק ידנית: 19.11");
   assert.match(b.m_supabase.link!, /\/org\/[a-z]+\/usage$/); // the whole organization: the page shows the quotas
   assert.equal(b.m_supabase.note, "מכסה בחינם: תעבורה 5GB · הפעלות 500,000 · משתמשים 50,000"); assert.equal(b.m_google_billing.note, null);
-  assert.match(b.m_google_billing.link!, /\/billing\/linkedaccount$/);
+  assert.match(b.m_google_billing.link!, /\/billing\/linkedaccount\?project=yalla-sa-routes$/);
+  assert.match(b.google_routes.link!, /\/google\/maps-apis\/metrics\?project=yalla-sa-routes$/);
+  assert.match(b.google_routes.note!, /30 days/); // the page opens on one day and looks empty
 });
