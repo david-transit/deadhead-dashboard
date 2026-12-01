@@ -1,9 +1,9 @@
 """Every OSM way / node the bus-strict profile blocks in the service area, checked against GPS of buses in service.
 
     python pipeline/osrm/scan_blockers.py <israel.osm.pbf> <out dir> [--days 2026-11-10,2026-11-12,2026-11-15]
-        [--write-exceptions]
+        [--write-exceptions] [--budget-min 120]
 
-Public data only (OpenStreetMap + Open Bus Stride SIRI GPS): nothing of an operator's own data is read or written.
+Public data only (OpenStreetMap + the raw SIRI archive of Open Bus, siri_archive.py): nothing of an operator's own data is read or written.
 
 1. Blockers (rules of pipeline/osrm/profiles/bus_common.lua, bus dimensions in bus_dimensions.lua): a routable way with a
    dimension tag below the bus (maxheight / maxweight / maxwidth / width / maxlength, :physical, :forward/:backward,
@@ -11,8 +11,9 @@ Public data only (OpenStreetMap + Open Bus Stride SIRI GPS): nothing of an opera
    Turn restrictions are NOT checked here. Rows already in local/bus_exceptions.csv are skipped.
 2. Strict GPS match (all operators, DAYS, 06:00-20:00 Israel): a point counts when the nearest OSM highway segment is the
    blocker itself within NEAR_M, the nearest OTHER way is more than OTHER_M away, and (ways) the heading follows the way
-   in a blocked direction. One pass = one ride (siri_ride__id). A way is probed on +-PROBE_M around its middle.
-   Screen first: no bus point at all in the box on two weekday peaks (07-09) = "none" without the full check.
+   in a blocked direction. One pass = one ride (departure time + line + journey). A way is probed on +-PROBE_M around its middle.
+   The archive is read once for all the blockers. A day with more than MAX_GAP_MIN minutes not read (no file, failed, or the time
+   budget ended) makes the whole result partial: it is written and marked, the exit code is 3, and no exceptions are written.
 3. Verdict: "auto" = at least AUTO_RIDES rides over the days and at least AUTO_PER_DAY on each day (David's rule,
    17.11.2026: "מה שברור וודאי לאשר"); "border" = some rides; "none" = no ride. --write-exceptions appends the "auto" ones
    to local/bus_exceptions.csv (approved_by "David (auto-rule 17.11)").
@@ -23,19 +24,19 @@ Public data only (OpenStreetMap + Open Bus Stride SIRI GPS): nothing of an opera
 4. Decisions (bus_decisions.csv, David): a blocker decided "stays blocked" is "decided" while its evidence stays under the
    rule, and "recheck" (for David) once it crosses it. Nothing flips by itself: approving is a row in bus_exceptions.csv.
 Output: <out>/blockers_scan.json and <out>/blockers_scan.md (Hebrew)."""
-import json, os, sys, math, re, time, csv, collections, urllib.request, urllib.parse
-from concurrent.futures import ThreadPoolExecutor
+import json, os, sys, math, re, time, csv, collections
 import osmium
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import siri_archive
 EXC_FILE = os.path.join(HERE, "local", "bus_exceptions.csv")
 DEC_FILE = os.path.join(HERE, "bus_decisions.csv")   # David's "stays blocked" decisions (not part of the graph)
-API = "https://open-bus-stride-api.hasadna.org.il"
 REGION = (31.70, 32.20, 34.72, 35.30)  # Jerusalem area, Mevaseret, Givat Ze'ev, Beit Horon, 443, Route 1, Gush Dan
 DAYS = ["2026-11-10", "2026-11-12", "2026-11-15"]
 NEAR_M, OTHER_M, HEAD_DEG, PAD_DEG = 8, 5, 35, 0.00015
 PROBE_M = 100   # a way is probed on +-100 m around its middle (the tag applies to the whole way; a small GPS box)
-WORKERS = 4     # gentle on the Stride API
+MAX_GAP_MIN = 15  # more minutes than this not read in a day = the result is partial
 AUTO_RIDES, AUTO_PER_DAY = 20, 3
 # Guards found by hand-checking the first run (17.11): "auto" only when it is clear and certain, otherwise "border" for David.
 AUTO_MIN_HEIGHT = 3.3   # a clearance under 3.3 m: a standard bus does not fit; rides there are minibuses or GPS drift
@@ -49,7 +50,6 @@ BLACK = {"no", "agricultural", "forestry", "emergency", "taxi", "share_taxi", "f
 HIER = ["bus", "psv", "motor_vehicle", "vehicle", "access"]
 BARRIER_OK = {"cattle_grid", "border_control", "toll_booth", "sally_port", "no", "entrance", "height_restrictor", "arch", "bus_trap",
               "sump_buster", "gate", "lift_gate"}
-UA = {"User-Agent": "deadhead-bus-review/1.0"}
 
 
 def num(raw, kind):
@@ -214,44 +214,14 @@ def probe(geo):
     return [at(lo)] + [p for p, d in zip(geo, L) if lo < d < hi] + [at(hi)]
 
 
-def get(url):
-    for t in range(5):
-        try: return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120))
-        except Exception as e: err = e; time.sleep(3 * (t + 1))
-    raise err
-
-
-def screened_out(box):
-    """cheap first look (the API cost grows with the time window, not the box): any bus point at all in the box on two
-    weekday peaks (07:00-09:00 Israel on the first and last day)? No point = no service, no full check."""
-    for day in (DAYS[0], DAYS[-1]):
-        p = dict(limit=1, lat__greater_or_equal=box[0], lat__lower_or_equal=box[1], lon__greater_or_equal=box[2], lon__lower_or_equal=box[3],
-                 recorded_at_time_from=f"{day}T05:00:00Z", recorded_at_time_to=f"{day}T07:00:00Z")
-        if get(f"{API}/siri_vehicle_locations/list?" + urllib.parse.urlencode(p)): return False
-    return True
-
-
-def gps(box, day):
-    """all SIRI points in a small box on one day 06-20 Israel, in 2-hour windows (a long window is slow on the API)"""
-    def q(h0, h1):
-        out, off = [], 0
-        while True:
-            p = dict(limit=1000, offset=off, lat__greater_or_equal=box[0], lat__lower_or_equal=box[1], lon__greater_or_equal=box[2],
-                     lon__lower_or_equal=box[3], recorded_at_time_from=f"{day}T{h0:02d}:00:00Z", recorded_at_time_to=f"{day}T{h1:02d}:00:00Z")
-            part = get(f"{API}/siri_vehicle_locations/list?" + urllib.parse.urlencode(p)); out += part
-            if len(part) < 1000 or off > 30000: return out
-            off += 1000
-    return [x for h in range(4, 18, 2) for x in q(h, h + 2)]
-
-
-def check(b, segs):
-    """strict match -> {rides, per_day, lines}"""
+def check(b, segs, points):
+    """points: {day: [point]}; strict match -> {rides, per_day, lines}"""
     lat0 = b["box"][0]
     own = [(a, c) for wid, a, c in segs if (b["kind"] == "way" and wid == b["id"])] if b["kind"] == "way" else []
     ways_at_node = set(b.get("ways") or [])
     rides = {}; per_day = collections.Counter(); lines = collections.Counter()
     for day in DAYS:
-        for x in gps(b["box"], day):
+        for x in points.get(day, ()):
             p = (x["lat"], x["lon"])
             dmin = collections.defaultdict(lambda: 1e9)
             for wid, a, c in segs: dmin[wid] = min(dmin[wid], dseg(p, a, c, lat0))
@@ -268,9 +238,9 @@ def check(b, segs):
                 near = sorted(dmin.items(), key=lambda kv: kv[1])
                 if not near or near[0][0] not in ways_at_node: continue
                 if any(d <= OTHER_M for w, d in near if w not in ways_at_node): continue
-            rid = x.get("siri_ride__id")
+            rid = x["ride"]
             if rid in rides: continue
-            rides[rid] = day; per_day[day] += 1; lines[(x.get("siri_route__operator_ref"), x.get("siri_route__line_ref"))] += 1
+            rides[rid] = day; per_day[day] += 1; lines[(x["operator"], x["line"])] += 1
     return dict(rides=len(rides), per_day={d: per_day[d] for d in DAYS}, lines=[[o, l, n] for (o, l), n in lines.most_common()])
 
 
@@ -322,64 +292,50 @@ def main():
         b["box"] = (min(p[0] for p in pts) - PAD_DEG, max(p[0] for p in pts) + PAD_DEG, min(p[1] for p in pts) - PAD_DEG, max(p[1] for p in pts) + PAD_DEG)
     print(f"blockers in the region: {len(h1.ways)} ways, {len(nodes)} nodes (exceptions skipped: {len(exc)})", flush=True)
     h2 = Pass2([b["box"] for b in B]); h2.apply_file(pbf, locations=True, idx="flex_mem")
-    done = {}
     cache = os.path.join(out, "blockers_scan.json" if not only else "blockers_only.json")
-    if os.path.exists(cache):
-        for r in json.load(open(cache, encoding="utf-8"))["blockers"]:
-            if r.get("days") == DAYS and "rides" in r: done[f"{r['kind']}:{r['id']}"] = r
-
-    def one(i):
-        b = B[i]; key = f"{b['kind']}:{b['id']}"
-        if key in done: return {**{k: v for k, v in b.items() if k not in ("geo", "tags")}, **{k: done[key][k] for k in ("rides", "per_day", "lines") }, "screened": done[key].get("screened"), "days": DAYS}
-        r = None
-        for attempt in range(3):
-            try:
-                r = dict(rides=0, per_day={d: 0 for d in DAYS}, lines=[], screened=True) if screened_out(b["box"]) else check(b, h2.segs.get(i, []))
-                break
-            except Exception as e: r = dict(err=str(e)); time.sleep(20 * (attempt + 1))
-        return {**{k: v for k, v in b.items() if k not in ("geo", "tags")}, **r, "days": DAYS}
-    res = []
-    with ThreadPoolExecutor(WORKERS) as ex:
-        for k, r in enumerate(ex.map(one, range(len(B)))):
-            res.append(r)
-            if k % 25 == 0: print("checked", k, "of", len(B), flush=True)
-            if k % 10 == 0: json.dump(dict(days=DAYS, blockers=res), open(cache, "w", encoding="utf-8"), ensure_ascii=False)
-    for i, r in enumerate(res):  # res[i] is B[i] (ex.map keeps the order)
+    budget = float(sys.argv[sys.argv.index("--budget-min") + 1]) if "--budget-min" in sys.argv else 120
+    t0 = time.time()
+    pts, cov = siri_archive.read(DAYS, [b["box"] for b in B], budget * 60)
+    partial = siri_archive.incomplete(cov, MAX_GAP_MIN)
+    print(f"archive read in {time.time() - t0:.0f} s: {cov}" + (f" PARTIAL: {partial}" if partial else ""), flush=True)
+    res = [{**{k: v for k, v in b.items() if k not in ("geo", "tags")}, **check(b, h2.segs.get(i, []), pts.get(i, {})), "days": DAYS}
+           for i, b in enumerate(B)]
+    for i, r in enumerate(res):  # res[i] is B[i]
         if r["kind"] == "node" and not r.get("name"):  # a node has no name: the street it is on
             r["name"] = next((h2.info[w]["name"] for w in r.get("ways") or [] if h2.info.get(w, {}).get("name")), "")
-        if "rides" not in r: r["verdict"] = "error"
-        elif r["rides"] >= AUTO_RIDES and all(r["per_day"].get(d, 0) >= AUTO_PER_DAY for d in DAYS):
+        if r["rides"] >= AUTO_RIDES and all(r["per_day"].get(d, 0) >= AUTO_PER_DAY for d in DAYS):
             r["caution"] = caution(r, h2.segs.get(i, []), h2.info)
             r["verdict"] = "border" if r["caution"] else "auto"
         elif r["rides"] > 0: r["verdict"] = "border"
         else: r["verdict"] = "none"
         d = dec.get(f"{r['kind']}:{r['id']}")
-        if d and "rides" in r:   # David already decided "stays blocked": report it only when the evidence crossed the rule
+        if d:   # David already decided "stays blocked": report it only when the evidence crossed the rule
             r["decision"] = d
             crossed = r["rides"] >= AUTO_RIDES and all(r["per_day"].get(x, 0) >= AUTO_PER_DAY for x in DAYS)
             r["verdict"] = "recheck" if crossed else "decided"
-    json.dump(dict(days=DAYS, region=REGION, rule=dict(near_m=NEAR_M, other_m=OTHER_M, auto_rides=AUTO_RIDES, auto_per_day=AUTO_PER_DAY),
+    json.dump(dict(days=DAYS, partial=partial, coverage=cov, region=REGION, rule=dict(near_m=NEAR_M, other_m=OTHER_M, auto_rides=AUTO_RIDES, auto_per_day=AUTO_PER_DAY),
                    blockers=res), open(cache, "w", encoding="utf-8"), ensure_ascii=False)
     if only:
         for r in res: print(r["kind"], r["id"], r.get("name"), r["tag"], r.get("dirs"), "rides", r.get("rides"), r.get("per_day"), r.get("lines", [])[:6], r.get("err"))
-        return
+        return 3 if partial else 0
     c = collections.Counter(r["verdict"] for r in res)
-    md = ["# חסמים בפרופיל האוטובוס מול GPS של שירות קיים", "",
+    warn = [f"**תוצאה חלקית:** דקות שלא נקראו: {', '.join(f'{d}: {n}' for d, n in partial.items())}. \"אין שירות\" אינו ודאי.", ""] if partial else []
+    md = ["# חסמים בפרופיל האוטובוס מול GPS של שירות קיים", "", *warn,
+          "מקור: הארכיון הגולמי של SIRI, הסדנא לידע ציבורי (Open Bus), תמונת מצב אחת לדקה.",
           f"אזור: ירושלים והסביבה, מבשרת, גבעת זאב/בית חורון, 443, כביש 1, גוש דן. ימים: {', '.join(DAYS)}, 06:00–20:00, כל המפעילים.",
-          "סינון ראשוני: מקטע בלי אף נקודת GPS של אוטובוס בשעות השיא (07:00–09:00) בשני ימים נחשב \"אין שירות\" בלי בדיקה מלאה.",
           f"נסרקו {len(res)} חסמים: אישור אוטומטי {c['auto']}, גבולי (לדוד) {c['border']}, הוחלט להשאיר חסום ועבר שוב את הכלל (לדוד) {c['recheck']}, "
-          f"הוחלט להשאיר חסום {c['decided']}, בלי שירות {c['none']}, תקלה בבדיקה {c['error']}.",
+          f"הוחלט להשאיר חסום {c['decided']}, בלי שירות {c['none']}.",
           "איסורי פנייה לא נבדקו.", "", "| הכרעה | סוג | מזהה | רחוב | חסם | נסיעות | לפי יום | הערה |", "|---|---|---|---|---|---|---|---|"]
     V = {"auto": "אושר אוטומטית", "border": "גבולי – לדוד", "recheck": "הוחלט חסום, עבר את הכלל – לדוד", "decided": "הוחלט חסום",
-         "none": "אין שירות", "error": "תקלה"}
-    O = {"recheck": 0, "auto": 1, "border": 2, "decided": 3, "error": 4, "none": 5}
+         "none": "אין שירות"}
+    O = {"recheck": 0, "auto": 1, "border": 2, "decided": 3, "none": 4}
     for r in sorted(res, key=lambda r: (O[r["verdict"]], -r.get("rides", 0))):
         if r["verdict"] == "none": continue
         md.append(f"| {V[r['verdict']]} | {r['kind']} | [{r['id']}](https://www.openstreetmap.org/{r['kind']}/{r['id']}) | {r.get('name', '')} | {r['tag']} | {r.get('rides', '')} | "
                   f"{' / '.join(str(r.get('per_day', {}).get(d, 0)) for d in DAYS)} | {r.get('caution') or (r.get('decision') or {}).get('note', '')} |")
     open(os.path.join(out, "blockers_scan.md"), "w", encoding="utf-8").write("\n".join(md) + "\n")
     print(dict(c))
-    if "--write-exceptions" in sys.argv:
+    if "--write-exceptions" in sys.argv and not partial:
         rows = []
         for r in res:
             if r["verdict"] != "auto": continue
@@ -392,7 +348,8 @@ def main():
         if rows:
             with open(EXC_FILE, "a", encoding="utf-8") as fh: fh.write("\n".join(rows) + "\n")
         print("exceptions written:", len(rows))
+    return 3 if partial else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
