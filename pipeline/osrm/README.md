@@ -21,6 +21,10 @@ files with bus-strict, bus-relaxed and the public car server, uploads the result
   (maxweight, maxheight, maxwidth, width, maxlength, narrow) do not block a bus — e.g. a city weight sign meant for
   trucks on a street buses already use. One row per approval (type, id, tags, reason with the evidence, approved by,
   date); only David approves. Changing the file rebuilds the graph (cache key). Answers are still labelled bus-strict.
+- `local/bus_gates.csv` — ways behind a gate (R8ב, David 1.12.2026): class `gate` in the graph. `gate.js` (used by
+  `pipeline/route.js` and `compare.js`): a route that touches a gate is asked again with `exclude=gate`, and the gate road
+  counts only when it is **shorter in km**; the other road is kept beside it (`gate: {used, km, min}`). If the second request
+  fails the leg goes to the marked fallback, never silently through the gate.
 - Image: `ghcr.io/project-osrm/osrm-backend:v26.10.0-debian`, the same pinned tag as transit-studio's
   `infra/osrm/compose.yaml`.
 - Map data: Geofabrik `israel-and-palestine-latest.osm.pbf` (© OpenStreetMap contributors, ODbL).

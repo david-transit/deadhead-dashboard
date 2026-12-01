@@ -1,0 +1,6 @@
+# Ways behind a gate (R8ב, David 1.12.2026): the road through them counts only when it is shorter in km than the road without
+# them. A bus CAN pass is no proof that the driver goes there. Read by deadhead-bus-strict.lua (class "gate") and gate.js.
+# Only David adds a row. A change rebuilds the graph (it is part of the graph cache key).
+# way,name,approved_by,date
+178313501,"שער האיילות, יציאה מאגן האיילות (צומת עם שער 4241845223)",David,2026-12-01
+1015330762,"שער האיילות, כניסה לאגן האיילות (צומת עם שער 4241845428)",David,2026-12-01

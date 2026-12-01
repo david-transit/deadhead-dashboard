@@ -9,6 +9,7 @@
 const fs = require("fs"), path = require("path");
 const K = require(path.join(__dirname, "..", "keys"));
 const ROUTE = require(path.join(__dirname, "..", "..", "assets", "route.js"));
+const GATE = require("./gate.js");
 const PUBLIC = "https://router.project-osrm.org", STRICT = "http://127.0.0.1:5000", RELAXED = "http://127.0.0.1:5001";
 const [keyFile, dir, out] = process.argv.slice(2);
 const { kid, key } = K.readKeyFile(keyFile), ring = K.keyring([keyFile]);
@@ -24,8 +25,8 @@ async function get(u, ms, gap) {
   return null;
 }
 const ll = p => `${(+p[1]).toFixed(6)},${(+p[0]).toFixed(6)}`;
-const plain = async (base, a, b, curb, gap) => {
-  const j = await get(`${base}/route/v1/driving/${ll(a)};${ll(b)}?overview=full&geometries=polyline6&steps=true&annotations=nodes${curb ? "&approaches=curb;curb" : ""}`, 20000, gap);
+const plain = async (base, a, b, curb, gap, noGate) => {
+  const j = await get(`${base}/route/v1/driving/${ll(a)};${ll(b)}?overview=full&geometries=polyline6&steps=true&annotations=nodes${curb ? "&approaches=curb;curb" : ""}${noGate ? "&exclude=gate" : ""}`, 20000, gap);
   if (!j || j.code !== "Ok") return j ? { code: j.code } : null;
   const r = j.routes[0], steps = r.legs.flatMap(l => l.steps || []);
   const names = [...new Set(steps.map(s => [s.name, s.ref].filter(Boolean).join(" ")).filter(Boolean))];
@@ -50,7 +51,7 @@ const plain = async (base, a, b, curb, gap) => {
     }
   }
   console.log("unique pairs", pairs.size);
-  const strict = ROUTE.make({ gapMs: 0, fetch: u => getJ(u.replace(PUBLIC, STRICT), 10000) });
+  const strict = GATE.make(ROUTE, u => getJ(u.replace(PUBLIC, STRICT), 10000));
   const L = [...pairs.values()]; let n = 0;
   for (const p of L) {
     if (ROUTE.hav(p.a, p.b) < 0.05) { p.same = 1; continue; }
@@ -58,7 +59,7 @@ const plain = async (base, a, b, curb, gap) => {
       const r = await strict.smart(p.a, p.b, { terminal: p.t });
       if (r) {
         const A = (r.via && r.via[0]) || p.a, B = (r.via && r.via[1]) || p.b;
-        p.bus = Object.assign(r, { geo: await plain(STRICT, A, B, r.fix === "curb", 0) });
+        p.bus = Object.assign(r, { geo: await plain(STRICT, A, B, r.fix === "curb", 0, r.gate && !r.gate.used) });
       } else p.bus = null;
     } catch (e) { p.bus = { err: String(e.message || e) }; }
     p.relaxed = await plain(RELAXED, p.a, p.b, false, 0);
