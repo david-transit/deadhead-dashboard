@@ -109,7 +109,7 @@ def osrm_router(cache_file):
                 miss[0] += 1
                 return None, None, None
             old = c[0] if c else None
-            meta = {x: r[x] for x in ("v", "s", "fix", "km0", "via", "u", "ok", "why", "p", "fb", "hd") if x in r}
+            meta = {x: r[x] for x in ("v", "s", "fix", "km0", "via", "u", "ok", "why", "p", "fb", "hd", "gate") if x in r}
             cache[k] = c = [r["km"], r["min"], meta]
             stat["routed"] += 1
             if stat["routed"] % 200 == 0:  # keep the work if the run is cut short (CI timeout)
@@ -883,6 +883,8 @@ def build(day):
                 if any(x is not None for x in lr):
                     leg["lr"] = lr  # [m from the GPS point to the line's road at a, at b]: routed from the point on the line's road
                     leg["la"] = [A if lr[0] is not None else None, B if lr[1] is not None else None]  # those points on the line's road
+                if rt and rt.get("gate"):
+                    leg["gate"] = rt["gate"]  # R8ב: {used, km, min of the other road} (pipeline/osrm/gate.js)
                 if rt and rt.get("fb"):
                     leg["fb"] = 1  # our bus OSRM failed: routed as a private car (public server), "חושב ברכב פרטי (גיבוי)"
                 if km is None:  # OSRM failed: a marked estimate, never dropped

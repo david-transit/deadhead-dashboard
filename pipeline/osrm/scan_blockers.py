@@ -10,8 +10,12 @@ Public data only (OpenStreetMap + the raw SIRI archive of Open Bus, siri_archive
    narrow), and a node on a routable way that blocks the bus (barrier not passable, maxheight below the bus, access).
    Turn restrictions are NOT checked here. Rows already in local/bus_exceptions.csv are skipped.
 2. Strict GPS match (all operators, DAYS, 06:00-20:00 Israel): a point counts when the nearest OSM highway segment is the
-   blocker itself within NEAR_M, the nearest OTHER way is more than OTHER_M away, and (ways) the heading follows the way
-   in a blocked direction. One pass = one ride (departure time + line + journey). A way is probed on +-PROBE_M around its middle.
+   blocker itself within NEAR_M, the nearest OTHER way is more than OTHER_M away, and the heading follows the way in a
+   blocked (way) or allowed (node) direction. One pass = one ride (departure time + line + journey). A way is probed on +-PROBE_M around its middle.
+   A node is also passed by a ride with a point BEFORE it and a point AFTER it (PASS_S apart at most), both within LAT_M of the
+   road and in its direction, where the road has no exit between them (passed()). Found 1.12.2026: the GPS of buses entering
+   Agan HaAyalot falls on the exit road 10 m away, so a test without direction gave their rides to the exit gate and 0 to the
+   entry gate.
    The archive is read once for all the blockers. A day with more than MAX_GAP_MIN minutes not read (no file, failed, or the time
    budget ended) makes the whole result partial: it is written and marked, the exit code is 3, and no exceptions are written.
 3. Verdict: "auto" = at least AUTO_RIDES rides over the days and at least AUTO_PER_DAY on each day (David's rule,
@@ -38,6 +42,7 @@ NEAR_M, OTHER_M, HEAD_DEG, PAD_DEG = 8, 5, 35, 0.00015
 PROBE_M = 100   # a way is probed on +-100 m around its middle (the tag applies to the whole way; a small GPS box)
 MAX_GAP_MIN = 15  # more minutes than this not read in a day = the result is partial
 AUTO_RIDES, AUTO_PER_DAY = 20, 3
+LAT_M, CHAIN_M, AFTER_M, PASS_S, PASS_DEG = 15, 1000, 500, 180, 40   # nodes: before / after test
 # Guards found by hand-checking the first run (17.11): "auto" only when it is clear and certain, otherwise "border" for David.
 AUTO_MIN_HEIGHT = 3.3   # a clearance under 3.3 m: a standard bus does not fit; rides there are minibuses or GPS drift
 DRIFT_M = 15            # a parallel road this close to a way (or any road within NEAR_M of a node) can leak GPS drift ...
@@ -132,6 +137,7 @@ class Pass1(osmium.SimpleHandler):
     """blocking ways (with geometry) and the ids of nodes on routable ways"""
     def __init__(self, exc):
         super().__init__(); self.exc = exc; self.ways = []; self.nodes = {}; self.on_road = collections.defaultdict(list)
+        self.road = {}; self.loc = {}   # way -> (node ids, can go forward, can go backward); node -> (lat, lon)
     def node(self, n):
         if len(n.tags) and inside(n.location.lat, n.location.lon):
             t = {x.k: x.v for x in n.tags}
@@ -148,7 +154,10 @@ class Pass1(osmium.SimpleHandler):
         for n in w.nodes: self.on_road[n.ref].append(w.id)
         t = {x.k: x.v for x in w.tags}
         f, b = dim_block(t, "forward"), dim_block(t, "backward")
-        oneway = t.get("oneway") in ("yes", "1", "true") or hw in ("motorway",) or t.get("junction") == "roundabout"
+        oneway = t.get("oneway") in ("yes", "1", "true") or hw in ("motorway",) or t.get("junction") in ("roundabout", "circular")
+        ow = next((t[k] for k in ("oneway:bus", "oneway:psv", "oneway") if k in t), "yes" if oneway else "no")
+        self.road[w.id] = ([n.ref for n in w.nodes], ow not in ("-1", "reverse"), ow not in ("yes", "1", "true"))
+        for n, g in zip(w.nodes, geo): self.loc[n.ref] = g
         if t.get("oneway") == "-1": oneway = True; f, b = b, f; geo = geo[::-1]
         if (f or (b and not oneway)) and f"way:{w.id}" not in self.exc:
             self.ways.append(dict(kind="way", id=w.id, tag=f or b, dirs=[d for d, x in (("fw", f), ("bw", None if oneway else b)) if x],
@@ -214,6 +223,68 @@ def probe(geo):
     return [at(lo)] + [p for p, d in zip(geo, L) if lo < d < hi] + [at(hi)]
 
 
+def edges(road):
+    """{node: set(next nodes)} and {node: set(previous nodes)} of the routable ways"""
+    nxt, prv = collections.defaultdict(set), collections.defaultdict(set)
+    for seq, fw, bw in road.values():
+        for a, c in zip(seq, seq[1:]):
+            if fw: nxt[a].add(c); prv[c].add(a)
+            if bw: nxt[c].add(a); prv[a].add(c)
+    return nxt, prv
+
+
+def chains(node, nxt, prv, loc):
+    """every way to drive through a node: [(points before it, points after it)] in driving order, both ending at / starting
+    from the node. Before: no other exit up to the node (a bus there must reach it), CHAIN_M at most.
+    After: the roads onward (a point there only confirms it went on), AFTER_M at most."""
+    out = []
+    for p in prv.get(node, ()):
+        for q in nxt.get(node, ()):
+            if q == p or any(x not in (p, q) for x in nxt[node]): continue
+            heads, done, tails, ends = [[node, p]], [], [[node, q]], []
+            while heads and len(done) < 8:
+                h = heads.pop(); x, came = h[-1], h[-2]
+                # a bus that came to x from y has no exit but x -> came (turning back aside)
+                back = [y for y in prv[x] if y != came and y not in h and not any(z not in (came, y) for z in nxt[x])]
+                if not back or len(h) >= 400 or length([loc[z] for z in h]) >= CHAIN_M: done.append(h)
+                else: heads += [h + [y] for y in back]
+            while tails and len(ends) < 8:
+                a = tails.pop(); x = a[-1]
+                on = [y for y in nxt[x] if y not in a]
+                if not on or len(a) >= 400 or length([loc[z] for z in a]) >= AFTER_M: ends.append(a)
+                else: tails += [a + [y] for y in on]
+            out += [([loc[x] for x in reversed(h)], [loc[x] for x in a]) for h in done for a in ends]
+    return out
+
+
+def length(geo):
+    return sum(math.dist(xy(a, geo[0][0]), xy(b, geo[0][0])) for a, b in zip(geo, geo[1:]))
+
+
+def on_line(x, geo):
+    """a GPS point on a road driven in this order: within LAT_M and PASS_DEG"""
+    if x.get("bearing") is None: return False
+    p, lat0 = (x["lat"], x["lon"]), geo[0][0]
+    return any(dseg(p, a, c, lat0) <= LAT_M and abs(((x["bearing"] - bearing(a, c)) % 360 + 540) % 360 - 180) <= PASS_DEG
+               for a, c in zip(geo, geo[1:]) if a != c)
+
+
+def passed(ch, pts):
+    """rides with a point before the node and, at most PASS_S later, a point after it"""
+    out = set()
+    for before, after in ch:
+        by = collections.defaultdict(list)
+        for x in pts:
+            s = ("b" if on_line(x, before) else "") + ("a" if on_line(x, after) else "")
+            if s in ("b", "a"): by[x["ride"]].append((x["t"], s))   # a point that fits both is no evidence
+        for ride, seq in by.items():
+            seq.sort(); last = None
+            for t, s in seq:
+                if s == "b": last = t
+                elif last is not None and t - last <= PASS_S: out.add(ride); break
+    return out
+
+
 def check(b, segs, points):
     """points: {day: [point]}; strict match -> {rides, per_day, lines}"""
     lat0 = b["box"][0]
@@ -223,6 +294,7 @@ def check(b, segs, points):
     for day in DAYS:
         for x in points.get(day, ()):
             p = (x["lat"], x["lon"])
+            if b["kind"] == "node" and dseg(p, b["loc"], b["loc"], lat0) > NEAR_M: continue
             dmin = collections.defaultdict(lambda: 1e9)
             for wid, a, c in segs: dmin[wid] = min(dmin[wid], dseg(p, a, c, lat0))
             if b["kind"] == "way":
@@ -234,13 +306,18 @@ def check(b, segs, points):
                 d = "fw" if diff <= HEAD_DEG else "bw" if diff >= 180 - HEAD_DEG else None
                 if d not in b["dirs"]: continue
             else:
-                if dseg(p, b["loc"], b["loc"], lat0) > NEAR_M: continue
                 near = sorted(dmin.items(), key=lambda kv: kv[1])
                 if not near or near[0][0] not in ways_at_node: continue
                 if any(d <= OTHER_M for w, d in near if w not in ways_at_node): continue
+                if not any(on_line(x, be[-2:]) or on_line(x, af[:2]) for be, af in b.get("chains") or []): continue
             rid = x["ride"]
             if rid in rides: continue
             rides[rid] = day; per_day[day] += 1; lines[(x["operator"], x["line"])] += 1
+        if b.get("chains"):
+            info = {x["ride"]: x for x in points.get(day, ())}
+            for rid in passed(b["chains"], points.get(day, ())):
+                if rid in rides: continue
+                rides[rid] = day; per_day[day] += 1; lines[(info[rid]["operator"], info[rid]["line"])] += 1
     return dict(rides=len(rides), per_day={d: per_day[d] for d in DAYS}, lines=[[o, l, n] for (o, l), n in lines.most_common()])
 
 
@@ -286,9 +363,11 @@ def main():
     nodes = [dict(n, ways=h1.on_road[n["id"]]) for n in h1.nodes.values() if h1.on_road.get(n["id"])]
     B = h1.ways + nodes
     if only: B = [b for b in B if f"{b['kind']}:{b['id']}" in only]
+    nxt, prv = edges(h1.road)
     for b in B:
+        if b["kind"] == "node": b["chains"] = chains(b["id"], nxt, prv, h1.loc)
         if b["kind"] == "way": b["geo"] = probe(b["geo"]); b["mid"] = b["geo"][len(b["geo"]) // 2]
-        pts = b.get("geo") or [b["loc"]]
+        pts = b.get("geo") or [b["loc"]] + [p for be, af in b["chains"] for p in be + af]
         b["box"] = (min(p[0] for p in pts) - PAD_DEG, max(p[0] for p in pts) + PAD_DEG, min(p[1] for p in pts) - PAD_DEG, max(p[1] for p in pts) + PAD_DEG)
     print(f"blockers in the region: {len(h1.ways)} ways, {len(nodes)} nodes (exceptions skipped: {len(exc)})", flush=True)
     h2 = Pass2([b["box"] for b in B]); h2.apply_file(pbf, locations=True, idx="flex_mem")
@@ -298,7 +377,7 @@ def main():
     pts, cov = siri_archive.read(DAYS, [b["box"] for b in B], budget * 60)
     partial = siri_archive.incomplete(cov, MAX_GAP_MIN)
     print(f"archive read in {time.time() - t0:.0f} s: {cov}" + (f" PARTIAL: {partial}" if partial else ""), flush=True)
-    res = [{**{k: v for k, v in b.items() if k not in ("geo", "tags")}, **check(b, h2.segs.get(i, []), pts.get(i, {})), "days": DAYS}
+    res = [{**{k: v for k, v in b.items() if k not in ("geo", "tags", "chains")}, **check(b, h2.segs.get(i, []), pts.get(i, {})), "days": DAYS}
            for i, b in enumerate(B)]
     for i, r in enumerate(res):  # res[i] is B[i]
         if r["kind"] == "node" and not r.get("name"):  # a node has no name: the street it is on

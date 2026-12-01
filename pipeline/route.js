@@ -11,6 +11,7 @@
 // base URL is swapped in the fetch function it accepts (make({fetch})).
 const path = require("path"), readline = require("readline");
 const ROUTE = require(path.join(__dirname, "..", "assets", "route.js"));
+const GATE = require(path.join(__dirname, "osrm", "gate.js"));   // R8ב: a gate counts only when it is shorter
 const PUBLIC = "https://router.project-osrm.org";
 const LOCAL = (process.env.OSRM_BASE || "").replace(/\/+$/, "");
 const PROFILE = process.env.OSRM_PROFILE || "bus-strict";
@@ -28,9 +29,9 @@ if (!LOCAL) {
 } else {
   // our server: no pause between requests, short timeout; a connection error counts towards "down"
   let down = process.env.OSRM_DOWN === "true" ? 20 : 0; // the nightly could not start it: straight to the fallback
-  const local = ROUTE.make({ gapMs: 0, fetch: async u => {
+  const local = GATE.make(ROUTE, async u => {
     try { const j = await fetchJ(u.replace(PUBLIC, LOCAL), 10000); down = 0; return j; }
-    catch (e) { down++; throw e; } } });
+    catch (e) { down++; throw e; } });
   const car = ROUTE.make();
   R = { smart: async (a, b, o) => {
     if (down < 20) { // after 20 failures in a row our server is considered down for the rest of the run
