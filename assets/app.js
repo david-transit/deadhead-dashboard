@@ -1,6 +1,6 @@
 // ---- app version: bump with tools/bump_version.py (writes APP_VER here and version.json). A browser holding an older
 // index.html sees a different version.json and reloads once with ?v=<new>, which bypasses the cached copy. ----
-const APP_VER="2026-12-01.1";
+const APP_VER="2026-12-01.2";
 (async()=>{try{const r=await fetch("version.json?t="+Date.now(),{cache:"no-store"});const j=await r.json();
   if(j.v&&j.v!==APP_VER){const k="ys_reload_"+j.v;if(sessionStorage.getItem(k)) return;sessionStorage.setItem(k,"1");
     const q=new URLSearchParams(location.search);q.set("v",j.v);location.replace(location.pathname+"?"+q+location.hash)}}catch{}})();
@@ -174,8 +174,9 @@ function rokOf(i){if(!i.a||!i.b) return null;const [A,B]=subPair(i.a,i.b),m=rokM
   for(const r of m.values()) if(hav(A,[+r.a_lat,+r.a_lon])<=ROK_NEAR_KM&&hav(B,[+r.b_lat,+r.b_lon])<=ROK_NEAR_KM) return r;
   return null}
 const rokChanged=(r,km)=>{const d=Math.abs(km-r.km);return d>0.3||d>0.1*r.km};
-// ---- "עדכון ק״מ ידני" (table route_km_manual, R51 live check, David 23.11.2026): after "בדיקה עכשיו" a user with the
-// capability types the km of a pair (never pre-filled from Google). While our computed km stays as it was when typed
+// ---- "עדכון ק״מ ידני" (table route_km_manual, R51 live check, David 23.11.2026): a user with the capability types the
+// km of a pair: on every empty leg between trips, in the warnings list and in the leg's map, with no check before (David
+// 1.12.2026). Never pre-filled. While our computed km stays as it was when typed
 // (rokChanged), the leg uses the typed km ("הוזן ידנית"; ours kept as km_calc) and has no route warning; when ours changes
 // the warning comes back. Drafts like route_ok (DRAFT.rkm: key -> row, null = cancel the saved row). ----
 let RKM=[],RKMM=null,RKMV=-1,RKMN=0,RKMBY={};
@@ -186,7 +187,10 @@ function rkmM(){if(RKMM&&RKMV===DV) return RKMM;const m=new Map();
   for(const r of RKM) m.set(rokRowKey(r),{...r,km:+r.km,our_km:+r.our_km});
   for(const [k,x] of Object.entries(DRAFT.rkm||{})) if(x==null) m.delete(k); else m.set(k,{...x,draft:true});
   RKMM=m;RKMV=DV;return m}
-function rkmOf(i){if(!i.a||!i.b) return null;const [A,B]=subPair(i.a,i.b);return rkmM().get(rokKey(A,B))||null}
+// the same segment: the exact routed pair, else the same stop names (this direction) with both ends within ROK_NEAR_KM
+function rkmOf(i){if(!i.a||!i.b) return null;const [A,B]=subPair(i.a,i.b),m=rkmM(),x=m.get(rokKey(A,B));if(x) return x;
+  for(const r of m.values()) if(r.origin&&r.origin===i.frm&&r.destination&&r.destination===i.to&&hav(A,[+r.a_lat,+r.a_lon])<=ROK_NEAR_KM&&hav(B,[+r.b_lat,+r.b_lon])<=ROK_NEAR_KM) return r;
+  return null}
 const rkmWhen=r=>r.draft?"בטיוטה":`${esc(RKMBY[r.created_by]||"")}${RKMBY[r.created_by]?", ":""}${esc(String(r.created_at||"").slice(0,10).split("-").reverse().join("."))}`;
 // the typed km on the legs of a day (after the anchors and the block edits)
 function manualDay(J){if(!rkmM().size) return J;let ch=false;
@@ -199,6 +203,27 @@ function manualDay(J){if(!rkmM().size) return J;let ch=false;
 function rkmSet(k,val){if(!canEdit()) return;const saved=RKM.some(r=>rokRowKey(r)===k);
   if(val===undefined) delete DRAFT.rkm[k]; else if(val===null&&!saved) delete DRAFT.rkm[k]; else DRAFT.rkm[k]=val;
   touched();render();drawRouteList()}
+// the button + field of one leg (id: its place on the page); a leg whose road km is not computed yet has none
+const RKF={};
+const rkmCan=i=>!!(i&&canEdit()&&i.kind==="empty"&&i.a&&i.b&&!i.overlap&&!i.wait&&!i.est&&i.km!=null);
+const rkmBtn=(i,id)=>rkmCan(i)?`<button type="button" class="btn small" data-rkt="${id}" aria-expanded="false" aria-controls="rkf-${id}">עדכון ק״מ ידני</button>`:"";
+function rkmForm(i,id){if(!rkmCan(i)) return "";RKF[id]=i;const r=rkmOf(i);
+  return `<div class="rwnote rwman" id="rkf-${id}" hidden><label>ק״מ בפועל <input type="number" inputmode="decimal" min="0.1" max="500" step="0.1" autocomplete="off" aria-describedby="rkh-${id} rke-${id}"></label><button type="button" class="btn small primary" data-rkok="${id}">הוספה לטיוטה</button>${r?`<button type="button" class="btn small" data-rkoff="${id}">ביטול הק״מ הידני (${kmTxt(+r.km)})</button>`:""}
+    <span class="sub" id="rkh-${id}">שלנו: ${kmTxt(i.km_calc??i.km)} ק״מ. חל על כל הנסיעות באותו מוצא, יעד וכיוון, והן יורדות מאזהרות המסלול. לא להעתיק מספר מ־<span lang="en" dir="ltr" translate="no">Google Maps</span></span><span class="msg err" id="rke-${id}" role="alert"></span></div>`}
+function rkmAfter(id){GCHK=null;const fromMap=id==="m",mp=document.getElementById("dlgMap");
+  if(fromMap&&mp&&mp.open){if(mp.querySelector(".rpnav")) return mp.close(); // back to the warnings list, redrawn
+    const f=document.getElementById("rkf-m"),r=rkmOf(RKF.m);if(f) f.innerHTML=`<span role="status" tabindex="-1">${r?`נוסף לטיוטה: ${kmTxt(+r.km)} ק״מ`:"הק״מ הידני בוטל בטיוטה"}. נכנס לתוקף לכולם בלחיצה על "שמירה"</span>`;f&&f.firstElementChild.focus();return}
+  document.querySelector("#dlgRw [data-rwclose]")?.focus()}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-rkt],[data-rkok],[data-rkoff]");if(!t||!canEdit()) return;
+  const id=t.dataset.rkt??t.dataset.rkok??t.dataset.rkoff,i=RKF[id],w=document.getElementById("rkf-"+id);if(!i||!w) return;
+  const inp=w.querySelector("input");
+  if(t.dataset.rkt!=null){w.hidden=!w.hidden;t.setAttribute("aria-expanded",!w.hidden);if(!w.hidden) inp.focus();return}
+  if(t.dataset.rkoff!=null){const r=rkmOf(i);if(r){const k=rokRowKey(r);rkmSet(k,RKM.some(x=>rokRowKey(x)===k)?null:undefined)}return rkmAfter(id)}
+  const v=+String(inp.value).replace(",",".");
+  if(!(v>=0.1&&v<=500)){document.getElementById("rke-"+id).textContent="צריך מספר ק״מ בין 0.1 ל־500";inp.setAttribute("aria-invalid","true");inp.focus();return}
+  const old=rkmOf(i),[A,B]=subPair(i.a,i.b),n=x=>+(+x).toFixed(5),row={a_lat:n(A[0]),a_lon:n(A[1]),b_lat:n(B[0]),b_lon:n(B[1]),origin:i.frm,destination:i.to,km:+v.toFixed(2),our_km:+(+(i.km_calc??i.km)).toFixed(2)};
+  const k=rokKey(A,B);if(old&&rokRowKey(old)!==k){const ok=rokRowKey(old);rkmSet(ok,RKM.some(x=>rokRowKey(x)===ok)?null:undefined)} // one number per segment
+  rkmSet(k,row);rkmAfter(id)});
 // ---- "בדיקה עכשיו" (R51 live check, David 23.11.2026): one Google Routes call through the Edge Function route_check (key
 // on the server, quota google_take). Google's km lives only in GCHK, in memory, while the warnings list is open: it is
 // shown in that list only (no map there), with the credit "Google Maps", and dropped when the list closes. Never saved,
@@ -216,9 +241,8 @@ function gchkHtml(g,n){const x=GCHK&&GCHK.k===rpKey(g)?GCHK:null;if(!x) return "
   if(x.err) return `<div class="rwchk" role="status" tabindex="-1"><span class="msg err">${esc(x.err)}</span></div>`;
   const gm=`<span lang="en" dir="ltr">Google Maps</span>`;
   return `<div class="rwchk" role="status" tabindex="-1">${x.km==null?`<span>${gm}: לא נמצא מסלול</span>`:`<span>${gm}: <b>${kmTxt(x.km)}</b> ק״מ</span><span>שלנו: <b>${kmTxt(g.km)}</b> ק״מ</span>`}
-    <span class="sub">לא נשמר. ההחלטה שלך: לאשר את המסלול שלנו או להזין ק״מ</span></div>
-    <div class="rwact"><button type="button" class="btn small primary" data-rgchkok="${n}">אישור מסלול</button><button type="button" class="btn small" data-rgman="${n}" aria-expanded="false">עדכון ק״מ ידני</button></div>
-    <div class="rwnote rwman" hidden><label>ק״מ בפועל <input type="number" inputmode="decimal" min="0.1" max="500" step="0.1" autocomplete="off" data-rgmanin="${n}"></label><button type="button" class="btn small primary" data-rgmanok="${n}">הוספה לטיוטה</button><span class="msg err" data-rgmanerr="${n}" role="alert"></span></div>`}
+    <span class="sub">לא נשמר. ההחלטה שלך: לאשר את המסלול שלנו או "עדכון ק״מ ידני" למטה</span></div>
+    <div class="rwact"><button type="button" class="btn small primary" data-rgchkok="${n}">אישור מסלול</button></div>`}
 // "פתיחה ב-Google Maps" (David 1.12.2026): a plain link (Maps URLs, no key, no call from our side). Google's route shows in
 // its own tab only, so nothing of Google is on our page or saved. The points are the ones our km is computed from.
 const gmapsUrl=(a,b)=>"https://www.google.com/maps/dir/?"+new URLSearchParams({api:"1",origin:`${(+a[0]).toFixed(5)},${(+a[1]).toFixed(5)}`,destination:`${(+b[0]).toFixed(5)},${(+b[1]).toFixed(5)}`,travelmode:"driving"});
@@ -571,7 +595,7 @@ async function geomFor(A,B){let row=roadGet(A,B),fresh=false;
 async function legMap(o){const {a,b,km,min,free,frm,to,title,rt}=o,[A,B]=subPair(a,b),ax=hav(a,b);
   const row=roadGet(A,B),m=(row&&row.meta)||rt||{};
   const info=`<div class="mapkv"><span><b>${kmTxt(km)}</b> ק״מ בכביש</span><span><b>${kmTxt(ax)}</b> ק״מ בקו אווירי</span><span><b>${min==null?"–":nf(Math.round(min))}</b> דק׳ נסיעה</span>${free!=null?`<span><b>${nf(Math.round(free))}</b> דק׳ פנויות</span>`:""}</div>
-    <div class="sub">${esc(frm||"")} ← ${esc(to||"")}${m.via&&m.via.id?` · דרך נקודת מעבר מאושרת: ${esc(m.via.name)}`:""}${A!==a||B!==b?" · לפי נקודת עיגון לתחנה":""}${m.fix?" · מסלול שתוקן אוטומטית (הצמדה לכביש)":""}</div><div class="rwact">${gmapsLink(A,B,(frm||"")+" ← "+(to||""))}</div>`;
+    <div class="sub">${esc(frm||"")} ← ${esc(to||"")}${m.via&&m.via.id?` · דרך נקודת מעבר מאושרת: ${esc(m.via.name)}`:""}${A!==a||B!==b?" · לפי נקודת עיגון לתחנה":""}${m.fix?" · מסלול שתוקן אוטומטית (הצמדה לכביש)":""}</div><div class="rwact">${gmapsLink(A,B,(frm||"")+" ← "+(to||""))}${rkmBtn(o.leg,"m")}</div>${o.leg&&o.leg.kmman?`<div class="sub edtm">הוזן ידנית (לפי הכביש שלנו ${kmTxt(o.leg.km_calc)} ק״מ) · ${rkmWhen(o.leg.kmman)}</div>`:""}${rkmForm(o.leg,"m")}`;
   const c=await YMAP.open({title,info:(o.head||"")+info,actions:o.actions||"",fit:[a,b],back:o.back});if(!c) return null;
   c.line([a,b],{color:"#666",dash:true,weight:3,label:"קו אווירי"}).point(a,{label:"מוצא: "+(frm||""),fill:"#2E9E5B"}).point(b,{label:"יעד: "+(to||""),fill:"#C0392B"});
   if(A!==a) c.point(A,{label:"נקודת עיגון",fill:"#F1C40F",r:6}); if(B!==b) c.point(B,{label:"נקודת עיגון",fill:"#F1C40F",r:6});
@@ -609,7 +633,7 @@ async function reinMap(v,i,r){const rt=(D.routes||[]).find(x=>String(x.line)===S
 function openRowMap(o){if(!o) return;
   if(o.k==="trip") return tripMap(o.v,o.i);
   if(o.k==="rein") return reinMap(o.v,o.i,o.r);
-  if(o.k==="emp") return legMap({a:o.i.a,b:o.i.b,km:o.i.km,min:o.i.drive_min,free:o.i.end-o.i.start,frm:o.i.frm,to:o.i.to,rt:o.i.rt,title:`רכב ${o.v.veh} · ריק ${fmt(o.i.start)}–${fmt(o.i.end)}`});
+  if(o.k==="emp") return legMap({a:o.i.a,b:o.i.b,km:o.i.km,min:o.i.drive_min,free:o.i.end-o.i.start,frm:o.i.frm,to:o.i.to,rt:o.i.rt,leg:o.i,title:`רכב ${o.v.veh} · ריק ${fmt(o.i.start)}–${fmt(o.i.end)}`});
   if(o.k==="night") return legMap({a:o.l.a,b:o.l.b,km:o.l.km,min:o.l.km!=null?estMin(o.l.km):null,free:o.l.end-o.l.start,frm:o.l.frm,to:o.l.to,title:`${LEGNAME[o.l.kind]||"נסיעה"}`})}
 $("#side").addEventListener("click",e=>{const r=e.target.closest("[data-mi]");if(!r||e.target.closest("button,select,input,a,label,textarea,summary")) return;openRowMap(MAPI[+r.dataset.mi])});
 $("#side").addEventListener("keydown",e=>{const r=e.target.closest("[data-mi]");if(!r||e.target!==r||(e.key!=="Enter"&&e.key!==" ")) return;e.preventDefault();openRowMap(MAPI[+r.dataset.mi])});
@@ -629,7 +653,7 @@ function drawRouteBar(){RP=routeProblems();const b=$("#rwBar");if(!b) return;con
   const dl=$("#dlgRw");if(dl&&dl.open&&!(dl.contains(document.activeElement)&&/^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName))) drawRouteList()}
 document.addEventListener("click",e=>{if(e.target.closest("[data-rwopen]")) openRouteList()});
 function rwDlg(){let d=$("#dlgRw");if(d) return d;d=document.createElement("dialog");d.id="dlgRw";d.className="rwdlg";d.setAttribute("aria-labelledby","rwT");
-  d.innerHTML=`<div class="maphd"><h3 id="rwT">בעיות מסלול</h3><button type="button" class="btn small" data-rwclose>✕ סגירה</button></div><p class="hint">נסיעות ריקות שלא נכנסות בזמן, עם עיקוף גדול (כביש פי 2.5 מקו אווירי ויותר מ־4 ק״מ) או מסלול חשוד. כל שורה היא זוג מוצא ← יעד. "שלח לבדיקה", "הערה" ו"מסלול תקין" נשמרים כטיוטה ונשלחים ב"שמירה". "מסלול תקין" מסתיר את העיקוף / המסלול החשוד של הזוג בכל הימים (לא את "לא נכנס בזמן"). ליד אזהרה "לבדיקה ידנית" יש "בדיקה עכשיו": הק״מ של Google Maps מוצג כאן בלבד ולא נשמר; אחריו אפשר לאשר את המסלול או להזין ק״מ ידנית.</p><div id="rwList"></div>`;
+  d.innerHTML=`<div class="maphd"><h3 id="rwT">בעיות מסלול</h3><button type="button" class="btn small" data-rwclose>✕ סגירה</button></div><p class="hint">נסיעות ריקות שלא נכנסות בזמן, עם עיקוף גדול (כביש פי 2.5 מקו אווירי ויותר מ־4 ק״מ) או מסלול חשוד. כל שורה היא זוג מוצא ← יעד. "שלח לבדיקה", "הערה" ו"מסלול תקין" נשמרים כטיוטה ונשלחים ב"שמירה". "מסלול תקין" מסתיר את העיקוף / המסלול החשוד של הזוג בכל הימים (לא את "לא נכנס בזמן"). ליד אזהרה "לבדיקה ידנית" יש "בדיקה עכשיו": הק״מ של Google Maps מוצג כאן בלבד ולא נשמר; אחריו אפשר לאשר את המסלול. "עדכון ק״מ ידני" אפשרי תמיד, גם במפה של כל נסיעה ריקה; הוא חל על כל הנסיעות באותו מוצא, יעד וכיוון.</p><div id="rwList"></div>`;
   document.body.appendChild(d);d.addEventListener("click",rwClick);d.addEventListener("close",()=>{GCHK=null});return d}
 // back from the block opened by "הצג סידור": the same warning, scrolled into view, focus on the button it was opened from
 // (if the warning is gone, e.g. the leg was fixed: the warning now in its place, or the list's top)
@@ -646,7 +670,7 @@ async function rpShow(n,k){const L=rpFlat(),z=L[n];if(!z) return;const {g,x}=z,v
   const nav=(d,lab)=>`<button type="button" class="btn small" data-rpnav="${d}" ${L[n+d]?"":"disabled"}>${lab}</button>`;
   const head=`<div class="vehnav rpnav" role="group" aria-label="מעבר לסידור אחר"><b class="rphd">רכב ${esc(x.veh)}${v&&v.cls?` · ${esc(v.cls)}`:""} · ${esc(vehDayTxt(D.day))} · ריק <bdi dir="ltr">${fmt(x.start)}–${fmt(x.end)}</bdi></b><span class="sp"></span>
 ${gvCell(x.i,g.kinds,"pos")}<div class="grp">${nav(-1,`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg> הסידור הקודם`)}<span class="pos">${nf(n+1)} מתוך ${nf(L.length)}</span>${nav(1,`הסידור הבא <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>`)}</div></div>`;
-  RPN=n;const pr=legMap({a:g.a,b:g.b,km:x.km,min:x.min,free:x.end-x.start,frm:g.frm,to:g.to,rt:x.i.rt,title:"בעיית מסלול",back:openRouteList,head});
+  RPN=n;const pr=legMap({a:g.a,b:g.b,km:x.km,min:x.min,free:x.end-x.start,frm:g.frm,to:g.to,rt:x.i.rt,leg:x.i,title:"בעיית מסלול",back:openRouteList,head});
   // the map dialog is drawn (and focuses its close button) before the map loads: keep the focus on the nav button
   if(k){const b=document.querySelector(`#mapInfo [data-rpnav="${k}"]`);(b&&!b.disabled?b:document.querySelector(`#mapInfo [data-rpnav="${-k}"]`))?.focus()}
   return pr}
@@ -659,10 +683,11 @@ function drawRouteList(){const box=$("#rwList");if(!box) return;
       ${gchkHtml(g,n)}
       ${g.legs[0].i.kmmanold?`<div class="sub edtm">ק״מ הוזן ידנית: ${kmTxt(g.legs[0].i.kmmanold.km)} (${rkmWhen(g.legs[0].i.kmmanold)}), כשאצלנו היו ${kmTxt(g.legs[0].i.kmmanold.our_km)} ק״מ; עכשיו ${kmTxt(g.km)}. אפשר לבדוק שוב</div>`:""}
       <div class="rwveh" role="group" aria-label="הצג סידור">${g.legs.map(x=>`<button type="button" class="btn small" data-rgv="${esc(x.veh)}" data-rgs="${x.start}" aria-label="הצג סידור של רכב ${esc(x.veh)}, הנסיעה הריקה של ${fmt(x.start)}">הצג סידור · ${esc(x.veh)} · ${fmt(x.start)}</button>`).join("")}</div>
-      <div class="rwact"><button type="button" class="btn small" data-rgmap="${n}">הצג על מפה</button>${gmapsLink(g.A,g.B,g.frm+" ← "+g.to)}${canEdit()?`<button type="button" class="btn small" data-rgvia="${n}">הצע נקודת מעבר</button><button type="button" class="btn small" data-rgnote="${n}">הערה</button><button type="button" class="btn small primary" data-rgsend="${n}" ${dr||RSENT[k]?"disabled":""}>${RSENT[k]?"נשלח לבדיקה":dr?"בטיוטה":"שלח לבדיקה"}</button>${g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg")?`<button type="button" class="btn small" data-rgok="${n}">מסלול תקין</button>`:""}`:""}</div>
+      <div class="rwact"><button type="button" class="btn small" data-rgmap="${n}">הצג על מפה</button>${gmapsLink(g.A,g.B,g.frm+" ← "+g.to)}${rkmBtn(g.legs[0].i,"w"+n)}${canEdit()?`<button type="button" class="btn small" data-rgvia="${n}">הצע נקודת מעבר</button><button type="button" class="btn small" data-rgnote="${n}">הערה</button><button type="button" class="btn small primary" data-rgsend="${n}" ${dr||RSENT[k]?"disabled":""}>${RSENT[k]?"נשלח לבדיקה":dr?"בטיוטה":"שלח לבדיקה"}</button>${g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg")?`<button type="button" class="btn small" data-rgok="${n}">מסלול תקין</button>`:""}`:""}</div>
       ${g.ok&&g.kinds.has("okchg")?`<div class="sub edtm">סומן כמסלול תקין ב־${kmTxt(g.ok.km)} ק״מ; עכשיו ${kmTxt(g.km)} ק״מ. אפשר לסמן שוב</div>`:""}
       ${dr?`<div class="sub edtm">טיוטה: ${esc(dr.text||"לבדיקה")}${dr.proposed_via?" · הוצעה נקודת מעבר":""} · תישלח ב"שמירה"</div>`:""}
-      <div class="rwnote" hidden><textarea rows="2" maxlength="2000" aria-label="הערה על המסלול" placeholder="בלי שמות של אנשים ובלי כתובות פרטיות"></textarea><button type="button" class="btn small" data-rgnoteok="${n}">הוספה לטיוטה</button></div>
+      ${rkmForm(g.legs[0].i,"w"+n)}
+      <div class="rwnote" data-rgnotebox hidden><textarea rows="2" maxlength="2000" aria-label="הערה על המסלול" placeholder="בלי שמות של אנשים ובלי כתובות פרטיות"></textarea><button type="button" class="btn small" data-rgnoteok="${n}">הוספה לטיוטה</button></div>
       <div class="rwnote rwok" hidden><textarea rows="2" maxlength="300" aria-label="הערה למסלול התקין (לא חובה)" placeholder="הערה (לא חובה)"></textarea><button type="button" class="btn small primary" data-rgokok="${n}">סימון כתקין (טיוטה)</button></div></section>`}).join(""):`<p class="muted">אין בעיות מסלול ביום הזה.</p>`;
   box.insertAdjacentHTML("beforeend",gvFoot()+rokFoot()+rkmFoot())}
 let GVOPEN=false;
@@ -694,7 +719,7 @@ async function rwClick(e){const t=e.target,d=$("#dlgRw");
   if(t.dataset.rkmshow!=null){RKMOPEN=!RKMOPEN;drawRouteList();$("#rwList [data-rkmshow]")?.focus();return}
   if(t.dataset.rkmdel!=null){const k=t.dataset.rkmdel;rkmSet(k,DRAFT.rkm[k]===null||(DRAFT.rkm[k]&&!RKM.some(r=>rokRowKey(r)===k))?undefined:null);$("#rwList [data-rkmshow]")?.focus();return}
   if(t.dataset.rokdel!=null){const k=t.dataset.rokdel;rokSet(k,DRAFT.rok[k]===null||(DRAFT.rok[k]&&!ROK.some(r=>rokRowKey(r)===k))?undefined:null);$("#rwList [data-rokshow]")?.focus();return}
-  const n=t.dataset.rgmap??t.dataset.rgvia??t.dataset.rgnote??t.dataset.rgsend??t.dataset.rgnoteok??t.dataset.rgok??t.dataset.rgokok??t.dataset.rgchk??t.dataset.rgchkok??t.dataset.rgman??t.dataset.rgmanok;const g=n!=null?RP[+n]:null;
+  const n=t.dataset.rgmap??t.dataset.rgvia??t.dataset.rgnote??t.dataset.rgsend??t.dataset.rgnoteok??t.dataset.rgok??t.dataset.rgokok??t.dataset.rgchk??t.dataset.rgchkok;const g=n!=null?RP[+n]:null;
   if(t.dataset.rgv){d.close();if(!(await selectVehicle(t.dataset.rgv))){openRouteList();return}
     const gk=t.closest(".rwg")?.dataset.rgk,idx=+(t.closest(".rwg")?.dataset.rg||0),rv=t.dataset.rgv,rs=t.dataset.rgs;
     HLE={veh:rv,day:D.day,start:+rs};openVehDlg(null,{back:()=>backToWarning(gk,idx,rv,rs)});return}
@@ -705,12 +730,8 @@ async function rwClick(e){const t=e.target,d=$("#dlgRw");
     if(!d.open||!GCHK||GCHK.k!==k){GCHK=null;return} // closed meanwhile: nothing is kept
     drawRouteList();$("#rwList .rwchk")?.focus();return}
   if(t.dataset.rgchkok!=null){GCHK=null;rokSet(rokKey(g.A,g.B),{...okRow(),km:+(+g.km).toFixed(2),note:null});d.querySelector("[data-rwclose]").focus();return}
-  if(t.dataset.rgman!=null){const w=t.closest(".rwg").querySelector(".rwman");w.hidden=!w.hidden;t.setAttribute("aria-expanded",!w.hidden);if(!w.hidden) w.querySelector("input").focus();return}
-  if(t.dataset.rgmanok!=null){const sec=t.closest(".rwg"),inp=sec.querySelector("[data-rgmanin]"),er=sec.querySelector("[data-rgmanerr]"),v=+String(inp.value).replace(",",".");
-    if(!(v>0&&v<=500)){er.textContent="צריך מספר ק״מ בין 0.1 ל־500";inp.setAttribute("aria-invalid","true");inp.focus();return}
-    GCHK=null;rkmSet(rokKey(g.A,g.B),{...okRow(),km:+v.toFixed(2),our_km:+(+g.km).toFixed(2)});d.querySelector("[data-rwclose]").focus();return}
   if(t.dataset.rgmap!=null){d.close();rpShow(rpFlat().findIndex(z=>z.g===g))}
-  else if(t.dataset.rgnote!=null){const w=t.closest(".rwg").querySelector(".rwnote");w.hidden=!w.hidden;if(!w.hidden) w.querySelector("textarea").focus()}
+  else if(t.dataset.rgnote!=null){const w=t.closest(".rwg").querySelector("[data-rgnotebox]");w.hidden=!w.hidden;if(!w.hidden) w.querySelector("textarea").focus()}
   else if(t.dataset.rgnoteok!=null){const tx=t.closest(".rwnote").querySelector("textarea").value.trim();if(tx) rpDraft(g,{text:tx})}
   else if(t.dataset.rgsend!=null) rpDraft(g,{})
   else if(t.dataset.rgok!=null){const w=t.closest(".rwg").querySelector(".rwok");w.hidden=!w.hidden;if(!w.hidden) w.querySelector("textarea").focus()}
