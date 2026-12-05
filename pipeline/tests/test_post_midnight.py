@@ -81,6 +81,14 @@ class TestOwnGtfsTripNumber(unittest.TestCase):
         B.own_gtfs([r], "2026-11-21", {})
         self.assertEqual((r["gtfs_ride_id"], r["own_gtfs"]), (1, "added"))
 
+    def test_stride_link_without_start_time_relinked_not_crash(self):
+        # nightly 5.12.2026 crashed: Stride gave a gtfs_ride_id but no start time (TypeError in fromisoformat)
+        r = self.raw(id=6, vehicle_ref="z", scheduled_start_time="2026-11-21T18:45:00+00:00", journey_ref="2026-11-21-586012733",
+                     gtfs_ride_id=77, gtfs_ride__journey_ref="586012733_201126", gtfs_ride__start_time=None)
+        n = B.own_gtfs([r], "2026-11-21", {})
+        self.assertEqual(n.get("relinked"), 1)
+        self.assertEqual((r["gtfs_ride_id"], r["own_gtfs"]), (1, "relinked"))
+
 
 if __name__ == "__main__":
     unittest.main()

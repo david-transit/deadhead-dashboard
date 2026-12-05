@@ -512,7 +512,7 @@ def own_gtfs(raw, day, LOC):
         if r["gtfs_ride_id"] and r["gtfs_ride__start_time"] and P(r["gtfs_ride__start_time"]) == P(x["start_time"])                 and (r["gtfs_ride__journey_ref"] or "").split("_")[0] == x["journey_ref"].split("_")[0]:
             if trip_rides[x["journey_ref"].split("_")[0] + "|" + str(r["gtfs_ride__start_time"])] > 1: n["kept_second_bus"] += 1
             continue
-        n["added" if not r["gtfs_ride_id"] else "other_date" if abs((P(r["gtfs_ride__start_time"]) - P(x["start_time"])).total_seconds()) >= 43200 else "relinked"] += 1
+        n["added" if not r["gtfs_ride_id"] else "other_date" if r["gtfs_ride__start_time"] and abs((P(r["gtfs_ride__start_time"]) - P(x["start_time"])).total_seconds()) >= 43200 else "relinked"] += 1
         had = bool(r["gtfs_ride_id"])
         r.update(gtfs_ride_id=x["id"], gtfs_ride__gtfs_route_id=x["route_id"], gtfs_ride__journey_ref=x["journey_ref"],
                  gtfs_ride__start_time=x["start_time"], gtfs_ride__end_time=x["end_time"], gtfs_route__line_ref=x["line_ref"],
