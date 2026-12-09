@@ -1,6 +1,6 @@
 // ---- app version: bump with tools/bump_version.py (writes APP_VER here and version.json). A browser holding an older
 // index.html sees a different version.json and reloads once with ?v=<new>, which bypasses the cached copy. ----
-const APP_VER="2026-12-09.1";
+const APP_VER="2026-12-09.2";
 (async()=>{try{const r=await fetch("version.json?t="+Date.now(),{cache:"no-store"});const j=await r.json();
   if(j.v&&j.v!==APP_VER){const k="ys_reload_"+j.v;if(sessionStorage.getItem(k)) return;sessionStorage.setItem(k,"1");
     const q=new URLSearchParams(location.search);q.set("v",j.v);location.replace(location.pathname+"?"+q+location.hash)}}catch{}})();
@@ -595,7 +595,7 @@ async function geomFor(A,B){let row=roadGet(A,B),fresh=false;
 async function legMap(o){const {a,b,km,min,free,frm,to,title,rt}=o,[A,B]=subPair(a,b),ax=hav(a,b);
   const row=roadGet(A,B),m=(row&&row.meta)||rt||{};
   const info=`<div class="mapkv"><span><b>${kmTxt(km)}</b> ק״מ בכביש</span><span><b>${kmTxt(ax)}</b> ק״מ בקו אווירי</span><span><b>${min==null?"–":nf(Math.round(min))}</b> דק׳ נסיעה</span>${free!=null?`<span><b>${nf(Math.round(free))}</b> דק׳ פנויות</span>`:""}</div>
-    <div class="sub">${esc(frm||"")} ← ${esc(to||"")}${m.via&&m.via.id?` · דרך נקודת מעבר מאושרת: ${esc(m.via.name)}`:""}${A!==a||B!==b?" · לפי נקודת עיגון לתחנה":""}${m.fix?" · מסלול שתוקן אוטומטית (הצמדה לכביש)":""}</div><div class="rwact">${gmapsLink(A,B,(frm||"")+" ← "+(to||""))}${rkmBtn(o.leg,"m")}</div>${o.leg&&o.leg.kmman?`<div class="sub edtm">הוזן ידנית (לפי הכביש שלנו ${kmTxt(o.leg.km_calc)} ק״מ) · ${rkmWhen(o.leg.kmman)}</div>`:""}${rkmForm(o.leg,"m")}`;
+    <div class="sub">${esc(frm||"")} ← ${esc(to||"")}${m.via&&m.via.id?` · דרך נקודת מעבר מאושרת: ${esc(m.via.name)}`:""}${A!==a||B!==b?" · לפי נקודת עיגון לתחנה":""}${m.fix?" · מסלול שתוקן אוטומטית (הצמדה לכביש)":""}</div><div class="rwact">${gmapsLink(A,B,(frm||"")+" ← "+(to||""))}${rkmBtn(o.leg,"m")}${o.okBtn||""}</div>${o.okBox||""}${o.leg&&o.leg.kmman?`<div class="sub edtm">הוזן ידנית (לפי הכביש שלנו ${kmTxt(o.leg.km_calc)} ק״מ) · ${rkmWhen(o.leg.kmman)}</div>`:""}${rkmForm(o.leg,"m")}`;
   const c=await YMAP.open({title,info:(o.head||"")+info,actions:o.actions||"",fit:[a,b],back:o.back});if(!c) return null;
   c.line([a,b],{color:"#666",dash:true,weight:3,label:"קו אווירי"}).point(a,{label:"מוצא: "+(frm||""),fill:"#2E9E5B"}).point(b,{label:"יעד: "+(to||""),fill:"#C0392B"});
   if(A!==a) c.point(A,{label:"נקודת עיגון",fill:"#F1C40F",r:6}); if(B!==b) c.point(B,{label:"נקודת עיגון",fill:"#F1C40F",r:6});
@@ -670,21 +670,24 @@ async function rpShow(n,k){const L=rpFlat(),z=L[n];if(!z) return;const {g,x}=z,v
   const nav=(d,lab)=>`<button type="button" class="btn small" data-rpnav="${d}" ${L[n+d]?"":"disabled"}>${lab}</button>`;
   const head=`<div class="vehnav rpnav" role="group" aria-label="מעבר לסידור אחר"><b class="rphd">רכב ${esc(x.veh)}${v&&v.cls?` · ${esc(v.cls)}`:""} · ${esc(vehDayTxt(D.day))} · ריק <bdi dir="ltr">${fmt(x.start)}–${fmt(x.end)}</bdi></b><span class="sp"></span>
 ${gvCell(x.i,g.kinds,"pos")}<div class="grp">${nav(-1,`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg> הסידור הקודם`)}<span class="pos">${nf(n+1)} מתוך ${nf(L.length)}</span>${nav(1,`הסידור הבא <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>`)}</div></div>`;
-  RPN=n;const pr=legMap({a:g.a,b:g.b,km:x.km,min:x.min,free:x.end-x.start,frm:g.frm,to:g.to,rt:x.i.rt,leg:x.i,title:"בעיית מסלול",back:openRouteList,head,actions:rpOkHtml(g)});
+  RPN=n;const pr=legMap({a:g.a,b:g.b,km:x.km,min:x.min,free:x.end-x.start,frm:g.frm,to:g.to,rt:x.i.rt,leg:x.i,title:"בעיית מסלול",back:openRouteList,head,okBtn:rpOkBtn(g),okBox:rpOkBox(g)});
   // the map dialog is drawn (and focuses its close button) before the map loads: keep the focus on the nav button
   if(k){const b=document.querySelector(`#mapInfo [data-rpnav="${k}"]`);(b&&!b.disabled?b:document.querySelector(`#mapInfo [data-rpnav="${-k}"]`))?.focus()}
   return pr}
 let RPN=0;
 // "מסלול תקין" also on the map of a route problem (David 8.12.2026): the same draft as the list's button
 const rpOkable=g=>canEdit()&&(g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg"));
-function rpOkHtml(g){if(!rpOkable(g)) return "";
-  if(DRAFT.rok[rokKey(g.A,g.B)]) return `<p class="hint" role="status">סומן כמסלול תקין (טיוטה). נשמר בלחיצה על "שמירה".</p>`;
-  return `<div class="rwact"><button type="button" class="btn small" data-rpok aria-expanded="false">מסלול תקין</button></div><div class="rwnote rpokbox" hidden><textarea rows="2" maxlength="300" aria-label="הערה למסלול התקין (לא חובה)" placeholder="הערה (לא חובה)"></textarea><button type="button" class="btn small primary" data-rpokok>סימון כתקין (טיוטה)</button></div>`}
-document.addEventListener("click",e=>{const t=e.target.closest("#mapAct [data-rpok],#mapAct [data-rpokok]");if(!t) return;const z=rpFlat()[RPN];if(!z||!rpOkable(z.g)) return;const g=z.g,act=$("#mapAct");
-  if(t.dataset.rpok!=null){const w=act.querySelector(".rpokbox");w.hidden=!w.hidden;t.setAttribute("aria-expanded",String(!w.hidden));if(!w.hidden) w.querySelector("textarea").focus();return}
-  const note=act.querySelector(".rpokbox textarea").value.trim()||null;
+const rpOkDone=g=>!!DRAFT.rok[rokKey(g.A,g.B)];
+// in the map's button row, right after "עדכון ק״מ ידני", highlighted like "הצג על מפה" (David 9.12.2026)
+function rpOkBtn(g){if(!rpOkable(g)) return "";
+  return rpOkDone(g)?`<span class="sub" role="status" tabindex="-1" data-rpokst>סומן כמסלול תקין (טיוטה). נשמר בלחיצה על "שמירה".</span>`
+    :`<button type="button" class="btn small primary" data-rpok aria-expanded="false">מסלול תקין</button>`}
+function rpOkBox(g){return rpOkable(g)&&!rpOkDone(g)?`<div class="rwnote rpokbox" hidden><textarea rows="2" maxlength="300" aria-label="הערה למסלול התקין (לא חובה)" placeholder="הערה (לא חובה)"></textarea><button type="button" class="btn small primary" data-rpokok>סימון כתקין (טיוטה)</button></div>`:""}
+document.addEventListener("click",e=>{const t=e.target.closest("#mapInfo [data-rpok],#mapInfo [data-rpokok]");if(!t) return;const z=rpFlat()[RPN];if(!z||!rpOkable(z.g)) return;const g=z.g,inf=$("#mapInfo");
+  if(t.dataset.rpok!=null){const w=inf.querySelector(".rpokbox");w.hidden=!w.hidden;t.setAttribute("aria-expanded",String(!w.hidden));if(!w.hidden) w.querySelector("textarea").focus();return}
+  const note=inf.querySelector(".rpokbox textarea").value.trim()||null;
   rokSet(rokKey(g.A,g.B),{a_lat:+(+g.A[0]).toFixed(5),a_lon:+(+g.A[1]).toFixed(5),b_lat:+(+g.B[0]).toFixed(5),b_lon:+(+g.B[1]).toFixed(5),km:+(+g.km).toFixed(2),origin:g.frm,destination:g.to,note});
-  act.innerHTML=rpOkHtml(g);act.querySelector("[role=status]")?.focus?.()});
+  inf.querySelector(".rpokbox")?.remove();const b=inf.querySelector("[data-rpok]");if(b){b.outerHTML=rpOkBtn(g);inf.querySelector("[data-rpokst]")?.focus()}});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-rpnav]");if(b&&!b.disabled){const k=+b.dataset.rpnav;rpShow(RPN+k,k)}});
 function drawRouteList(){const box=$("#rwList");if(!box) return;
   box.innerHTML=RP.length?RP.map((g,n)=>{const k=rpKey(g),dr=DRAFT.reports[k],frees=g.legs.map(x=>x.end-x.start);
