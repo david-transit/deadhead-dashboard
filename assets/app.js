@@ -1,6 +1,6 @@
 // ---- app version: bump with tools/bump_version.py (writes APP_VER here and version.json). A browser holding an older
 // index.html sees a different version.json and reloads once with ?v=<new>, which bypasses the cached copy. ----
-const APP_VER="2026-12-05.1";
+const APP_VER="2026-12-09.1";
 (async()=>{try{const r=await fetch("version.json?t="+Date.now(),{cache:"no-store"});const j=await r.json();
   if(j.v&&j.v!==APP_VER){const k="ys_reload_"+j.v;if(sessionStorage.getItem(k)) return;sessionStorage.setItem(k,"1");
     const q=new URLSearchParams(location.search);q.set("v",j.v);location.replace(location.pathname+"?"+q+location.hash)}}catch{}})();
@@ -670,11 +670,21 @@ async function rpShow(n,k){const L=rpFlat(),z=L[n];if(!z) return;const {g,x}=z,v
   const nav=(d,lab)=>`<button type="button" class="btn small" data-rpnav="${d}" ${L[n+d]?"":"disabled"}>${lab}</button>`;
   const head=`<div class="vehnav rpnav" role="group" aria-label="מעבר לסידור אחר"><b class="rphd">רכב ${esc(x.veh)}${v&&v.cls?` · ${esc(v.cls)}`:""} · ${esc(vehDayTxt(D.day))} · ריק <bdi dir="ltr">${fmt(x.start)}–${fmt(x.end)}</bdi></b><span class="sp"></span>
 ${gvCell(x.i,g.kinds,"pos")}<div class="grp">${nav(-1,`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg> הסידור הקודם`)}<span class="pos">${nf(n+1)} מתוך ${nf(L.length)}</span>${nav(1,`הסידור הבא <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>`)}</div></div>`;
-  RPN=n;const pr=legMap({a:g.a,b:g.b,km:x.km,min:x.min,free:x.end-x.start,frm:g.frm,to:g.to,rt:x.i.rt,leg:x.i,title:"בעיית מסלול",back:openRouteList,head});
+  RPN=n;const pr=legMap({a:g.a,b:g.b,km:x.km,min:x.min,free:x.end-x.start,frm:g.frm,to:g.to,rt:x.i.rt,leg:x.i,title:"בעיית מסלול",back:openRouteList,head,actions:rpOkHtml(g)});
   // the map dialog is drawn (and focuses its close button) before the map loads: keep the focus on the nav button
   if(k){const b=document.querySelector(`#mapInfo [data-rpnav="${k}"]`);(b&&!b.disabled?b:document.querySelector(`#mapInfo [data-rpnav="${-k}"]`))?.focus()}
   return pr}
 let RPN=0;
+// "מסלול תקין" also on the map of a route problem (David 8.12.2026): the same draft as the list's button
+const rpOkable=g=>canEdit()&&(g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg"));
+function rpOkHtml(g){if(!rpOkable(g)) return "";
+  if(DRAFT.rok[rokKey(g.A,g.B)]) return `<p class="hint" role="status">סומן כמסלול תקין (טיוטה). נשמר בלחיצה על "שמירה".</p>`;
+  return `<div class="rwact"><button type="button" class="btn small" data-rpok aria-expanded="false">מסלול תקין</button></div><div class="rwnote rpokbox" hidden><textarea rows="2" maxlength="300" aria-label="הערה למסלול התקין (לא חובה)" placeholder="הערה (לא חובה)"></textarea><button type="button" class="btn small primary" data-rpokok>סימון כתקין (טיוטה)</button></div>`}
+document.addEventListener("click",e=>{const t=e.target.closest("#mapAct [data-rpok],#mapAct [data-rpokok]");if(!t) return;const z=rpFlat()[RPN];if(!z||!rpOkable(z.g)) return;const g=z.g,act=$("#mapAct");
+  if(t.dataset.rpok!=null){const w=act.querySelector(".rpokbox");w.hidden=!w.hidden;t.setAttribute("aria-expanded",String(!w.hidden));if(!w.hidden) w.querySelector("textarea").focus();return}
+  const note=act.querySelector(".rpokbox textarea").value.trim()||null;
+  rokSet(rokKey(g.A,g.B),{a_lat:+(+g.A[0]).toFixed(5),a_lon:+(+g.A[1]).toFixed(5),b_lat:+(+g.B[0]).toFixed(5),b_lon:+(+g.B[1]).toFixed(5),km:+(+g.km).toFixed(2),origin:g.frm,destination:g.to,note});
+  act.innerHTML=rpOkHtml(g);act.querySelector("[role=status]")?.focus?.()});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-rpnav]");if(b&&!b.disabled){const k=+b.dataset.rpnav;rpShow(RPN+k,k)}});
 function drawRouteList(){const box=$("#rwList");if(!box) return;
   box.innerHTML=RP.length?RP.map((g,n)=>{const k=rpKey(g),dr=DRAFT.reports[k],frees=g.legs.map(x=>x.end-x.start);
@@ -683,7 +693,7 @@ function drawRouteList(){const box=$("#rwList");if(!box) return;
       ${gchkHtml(g,n)}
       ${g.legs[0].i.kmmanold?`<div class="sub edtm">ק״מ הוזן ידנית: ${kmTxt(g.legs[0].i.kmmanold.km)} (${rkmWhen(g.legs[0].i.kmmanold)}), כשאצלנו היו ${kmTxt(g.legs[0].i.kmmanold.our_km)} ק״מ; עכשיו ${kmTxt(g.km)}. אפשר לבדוק שוב</div>`:""}
       <div class="rwveh" role="group" aria-label="הצג סידור">${g.legs.map(x=>`<button type="button" class="btn small" data-rgv="${esc(x.veh)}" data-rgs="${x.start}" aria-label="הצג סידור של רכב ${esc(x.veh)}, הנסיעה הריקה של ${fmt(x.start)}">הצג סידור · ${esc(x.veh)} · ${fmt(x.start)}</button>`).join("")}</div>
-      <div class="rwact"><button type="button" class="btn small" data-rgmap="${n}">הצג על מפה</button>${gmapsLink(g.A,g.B,g.frm+" ← "+g.to)}${rkmBtn(g.legs[0].i,"w"+n)}${canEdit()?`<button type="button" class="btn small" data-rgvia="${n}">הצע נקודת מעבר</button><button type="button" class="btn small" data-rgnote="${n}">הערה</button><button type="button" class="btn small primary" data-rgsend="${n}" ${dr||RSENT[k]?"disabled":""}>${RSENT[k]?"נשלח לבדיקה":dr?"בטיוטה":"שלח לבדיקה"}</button>${g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg")?`<button type="button" class="btn small" data-rgok="${n}">מסלול תקין</button>`:""}`:""}</div>
+      <div class="rwact"><button type="button" class="btn small primary" data-rgmap="${n}">הצג על מפה</button>${gmapsLink(g.A,g.B,g.frm+" ← "+g.to)}${rkmBtn(g.legs[0].i,"w"+n)}${canEdit()?`<button type="button" class="btn small" data-rgvia="${n}">הצע נקודת מעבר</button><button type="button" class="btn small" data-rgnote="${n}">הערה</button><button type="button" class="btn small" data-rgsend="${n}" ${dr||RSENT[k]?"disabled":""}>${RSENT[k]?"נשלח לבדיקה":dr?"בטיוטה":"שלח לבדיקה"}</button>${g.kinds.has("detour")||g.kinds.has("route")||g.kinds.has("okchg")?`<button type="button" class="btn small" data-rgok="${n}">מסלול תקין</button>`:""}`:""}</div>
       ${g.ok&&g.kinds.has("okchg")?`<div class="sub edtm">סומן כמסלול תקין ב־${kmTxt(g.ok.km)} ק״מ; עכשיו ${kmTxt(g.km)} ק״מ. אפשר לסמן שוב</div>`:""}
       ${dr?`<div class="sub edtm">טיוטה: ${esc(dr.text||"לבדיקה")}${dr.proposed_via?" · הוצעה נקודת מעבר":""} · תישלח ב"שמירה"</div>`:""}
       ${rkmForm(g.legs[0].i,"w"+n)}
